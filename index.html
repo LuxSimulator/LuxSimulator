@@ -188,6 +188,34 @@
   :root[data-theme="light"] .filegrp .fb-pdf{--fc:#c4211b}
   :root[data-theme="light"] .filegrp .fb-dxf{--fc:#a86a00}
   :root[data-theme="light"] .filegrp .fb-csv{--fc:#0f7d70}
+  /* STATUS BAR */
+  #statusBar{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin:4px 0 6px;padding:3px 4px;border:1px solid var(--line2);
+    border-radius:9px;background:var(--card);font:500 11px ui-monospace,monospace;color:var(--dim);user-select:none}
+  #statusBar .sb-c{padding:3px 8px;border-right:1px solid var(--line);white-space:nowrap}
+  #statusBar #sbXY{min-width:150px;color:var(--text)}
+  #statusBar #sbLux{min-width:64px;color:var(--readout);font-weight:700}
+  #statusBar #sbTool{color:var(--text)}
+  #statusBar #sbSel:empty{display:none}
+  #statusBar .sb-sp{flex:1}
+  #statusBar .sb-t{font:700 10.5px ui-monospace,monospace;letter-spacing:.08em;padding:3px 8px;margin:0 1px;border-radius:6px;cursor:pointer;
+    border:1px solid transparent;background:none;color:var(--dim)}
+  #statusBar .sb-t:hover{border-color:var(--line2);color:var(--text)}
+  #statusBar .sb-t.on{background:color-mix(in srgb,var(--accent) 18%,transparent);border-color:color-mix(in srgb,var(--accent) 60%,transparent);color:var(--accent)}
+  #statusBar .sb-std{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+  #statusBar .sb-std.warn{color:#f0a92a;border-color:color-mix(in srgb,#f0a92a 55%,transparent)}
+  @media (max-width:700px){#statusBar #sbXY{min-width:0}#statusBar #sbZoom,#statusBar #sbSel{display:none}}
+  /* RIGHT-CLICK MENU */
+  #ctxMenu{position:fixed;z-index:1100;min-width:210px;padding:5px;background:var(--panel);border:1px solid var(--line2);border-radius:10px;
+    box-shadow:0 14px 40px rgba(0,0,0,.45);font-size:12.5px}
+  #ctxMenu[hidden]{display:none}
+  #ctxMenu .cm-h{padding:5px 10px 4px;font:700 10.5px ui-monospace,monospace;letter-spacing:.06em;color:var(--dim)}
+  #ctxMenu button{display:flex;width:100%;align-items:center;gap:10px;padding:6px 10px;border:0;border-radius:6px;background:none;color:var(--text);
+    font:inherit;text-align:left;cursor:pointer}
+  #ctxMenu button:hover,#ctxMenu button:focus{background:color-mix(in srgb,var(--accent) 16%,transparent);outline:none}
+  #ctxMenu button:disabled{opacity:.4;cursor:default;background:none}
+  #ctxMenu button .k{margin-left:auto;font:600 10.5px ui-monospace,monospace;color:var(--dim)}
+  #ctxMenu button.dng{color:var(--danger)}
+  #ctxMenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
   /* SHORTCUT SHEET (?) */
   #keySheet{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}
   #keySheet[hidden]{display:none}
@@ -827,6 +855,19 @@
     </div><!-- /toolsticky -->
     <div id="wrap" style="width:100%">
       <canvas id="plan"></canvas>
+    </div>
+    <!-- STATUS BAR (CAD convention): cursor position and lux under it, the
+         active tool, selection, drafting toggles, and the standard basis. -->
+    <div id="statusBar">
+      <span class="sb-c" id="sbXY" title="Cursor position from the plot origin (m)">X — · Y —</span>
+      <span class="sb-c" id="sbLux" title="Maintained illuminance at the cursor (calculation grid)">— lx</span>
+      <span class="sb-c" id="sbTool">Place</span>
+      <span class="sb-c" id="sbSel"></span>
+      <span class="sb-sp"></span>
+      <button type="button" class="sb-t" id="sbOrtho" title="Ortho (F8): lines and drags lock horizontal / vertical. Shift inverts while held.">ORTHO</button>
+      <button type="button" class="sb-t" id="sbSnap" title="Snap (F9): fittings snap into rows with their neighbours, or to a 0.5 m grid. Shift inverts while held.">SNAP</button>
+      <span class="sb-c" id="sbZoom" title="Zoom (F = fit)">100%</span>
+      <button type="button" class="sb-t sb-std" id="sbStd" title="Calculation basis — click to review the plot parameters">AS/NZS 1680</button>
     </div>
     <div class="legend">
       <div class="bar" id="legendBar"></div>
@@ -1573,6 +1614,8 @@ function hitMeasure(p){
   return best;
 }
 let lastShift=false;         // shift held during last pointer move
+let orthoLock=false, snapLock=false;   // status-bar ORTHO (F8) / SNAP (F9): Shift inverts each while held
+const ORK=e=>!!(e&&e.shiftKey)!==orthoLock, SNK=e=>!!(e&&e.shiftKey)!==snapLock;
 let viewZoom=1,viewX=0,viewY=0;  // view transform (zoom + pan of the plan view)
 let spaceDown=false,viewPanStart=null;
 // PAN BUG (Gus 25/11/2026): a middle-button press started the browser's own
@@ -4307,7 +4350,7 @@ function stripPointer(p,e){
   stripLastDown=dbl?null:{t:now,x:e.clientX,y:e.clientY};
   if(stripDraw){
     if(dbl){finishStripDraw();return true;}
-    const P=stripDraw.pts,q=stripOrtho(P[P.length-1],p,e.shiftKey);
+    const P=stripDraw.pts,q=stripOrtho(P[P.length-1],p,ORK(e));
     if(Math.hypot(q.x-P[P.length-1].x,q.y-P[P.length-1].y)>0.02)P.push(q);
     draw();return true;
   }
@@ -4361,7 +4404,7 @@ function stripDragMove(p,e){
   const r2=v=>+v.toFixed(2);
   if(stripDrag.t==="v"){
     const i=stripDrag.vi,nb=st.pts[i-1]||st.pts[i+1];
-    st.pts[i]=nb?stripOrtho(nb,p,e.shiftKey):{x:r2(p.x),y:r2(p.y)};
+    st.pts[i]=nb?stripOrtho(nb,p,ORK(e)):{x:r2(p.x),y:r2(p.y)};
   }else if(stripDrag.t==="b"){
     const i=stripDrag.si,a=st.pts[i],b=st.pts[i+1];
     st.bend=st.bend||new Array(st.pts.length-1).fill(null);
@@ -4632,7 +4675,7 @@ function selDragTo(p,e){
   if(selBox){selBox.b=p;draw();return;}
   if(!selMove)return;
   let dx=p.x-selMove.start.x, dy=p.y-selMove.start.y;
-  if(e.shiftKey){if(Math.abs(dx)>=Math.abs(dy))dy=0;else dx=0;}
+  if(ORK(e)){if(Math.abs(dx)>=Math.abs(dy))dy=0;else dx=0;}
   if(!selMove.moved&&Math.hypot(dx,dy)*effScale()<3)return;   // a click, not a drag
   selMove.moved=true;
   const r2=v=>+v.toFixed(2), o=selMove.o;
@@ -4791,7 +4834,7 @@ function renderSelFit(){
   el.append(head,spec,same,ctl);
 }
 function draw(){
-  renderSelFit();
+  renderSelFit();if(typeof sbUpdate==="function")sbUpdate();
   const room=roomVals(),t=targetVal();
   const{grid,nx,ny,max}=result;
   clampView();
@@ -6786,7 +6829,7 @@ cv.addEventListener("pointerleave",commitPointerUndo);
 
 cv.addEventListener("pointerdown",e=>{
   let p=toRoom(e);
-  lastShift=e.shiftKey;
+  lastShift=ORK(e);
   // view panning: hold Space, or middle mouse button, in any mode
   if(spaceDown||e.button===1){
     e.preventDefault();
@@ -6823,7 +6866,7 @@ cv.addEventListener("pointerdown",e=>{
   if(mode==="calibrate"){
     if(!calA){calA=p;draw();}
     else{
-      p=orthoSnap(calA,p,e.shiftKey);
+      p=orthoSnap(calA,p,ORK(e));
       const dRoom=Math.hypot(p.x-calA.x,p.y-calA.y);
       if(dRoom<0.01){calA=null;draw();return;}
       const ans=prompt("Real distance between the two points (metres):","");
@@ -6856,7 +6899,7 @@ cv.addEventListener("pointerdown",e=>{
       const lt=hitLight(p);
       let pt;
       if(lt){pt={x:lt.x,y:lt.y,lightId:lt.id};}       // anchor wins over ortho
-      else{const o=orthoSnap(resolvePt(measA),p,e.shiftKey);pt={x:o.x,y:o.y};}
+      else{const o=orthoSnap(resolvePt(measA),p,ORK(e));pt={x:o.x,y:o.y};}
       measures.push({id:nextMeasId++,a:measA,b:pt});
       measA=null;
     }
@@ -6968,13 +7011,13 @@ cv.addEventListener("pointerdown",e=>{
   }
   if(mode==="select"){selPointer(p,e);return;}
   if(mode==="cutwall"){
-    cutPts.push(cutSnap(p,cutPts[cutPts.length-1],e.shiftKey));draw();return;
+    cutPts.push(cutSnap(p,cutPts[cutPts.length-1],ORK(e)));draw();return;
   }
   if(mode==='place'&&stripPointer(p,e))return;
   const hit=hitLight(p);
   if(hit){selected=hit.id;drag={id:hit.id};}
   else{
-    if(e.shiftKey){const s=snapPoint(p,null);p={x:s.x,y:s.y};snapGuides=s.guides;}
+    if(SNK(e)){const s=snapPoint(p,null);p={x:s.x,y:s.y};snapGuides=s.guides;}
     if(!fixtures.some(f=>f.id===activeFixture)){
       const b=$("modeBanner");
       if(b){b.style.display="block";
@@ -6993,7 +7036,7 @@ cv.addEventListener("pointerdown",e=>{
 let ctrlRotHover=null;
 let fitClip=null;           // Ctrl+C / Ctrl+V fitting clipboard
 cv.addEventListener("pointermove",e=>{
-  lastShift=e.shiftKey;
+  lastShift=ORK(e);
   if(viewPanStart){
     const rect=cv.getBoundingClientRect();
     const es=effScale();
@@ -7063,7 +7106,7 @@ cv.addEventListener("pointermove",e=>{
   if(mode==="select"){
     if(selBox||selMove||selRot)selDragTo(p,e);
     else{const it=selItemAt(p);cv.style.cursor=it?(selHas(it)?"move":"pointer"):"default";}
-    $("readout").textContent=`x ${p.x.toFixed(1)}m  y ${p.y.toFixed(1)}m  →  ${Math.round(luxAt(p.x,p.y))} lx`;
+    // cursor position + lux now live in the status bar under the plan
     return;
   }
   if(stripDraw){draw();return;}
@@ -7071,7 +7114,7 @@ cv.addEventListener("pointermove",e=>{
   if(drag){
     const lt=lights.find(l=>l.id===drag.id);
     if(lt){
-      if(e.shiftKey){
+      if(SNK(e)){
         const s=snapPoint(p,lt.id);
         lt.x=+s.x.toFixed(2);lt.y=+s.y.toFixed(2);
         snapGuides=s.guides;
@@ -7083,7 +7126,7 @@ cv.addEventListener("pointermove",e=>{
       refresh();
     }
   }
-  $("readout").textContent=`x ${p.x.toFixed(1)}m  y ${p.y.toFixed(1)}m  →  ${Math.round(luxAt(p.x,p.y))} lx`;
+  // cursor position + lux now live in the status bar under the plan
 });
 // Leave preview mode and recompute exactly. Called whenever an interaction ends.
 function endFastPreview(){
@@ -7185,7 +7228,7 @@ const TOOLKEYS={
 };
 const KEY_EXTRA=[["M","Measure"],["R","Turn the selected fitting 45°"],["Esc","Select tool / clear selection"],["Enter","Repeat the last tool"],
   ["Space + drag","Pan"],["Wheel","Zoom"],["Ctrl+Z / Ctrl+Y","Undo / redo"],["Ctrl+C / Ctrl+V","Copy / paste a fitting"],
-  ["Ctrl+A","Select all (Select tool)"],["Delete","Delete the selection"],["Ctrl+click","Turn a fitting 45° (Select tool)"],["?","This list"]];
+  ["Ctrl+A","Select all (Select tool)"],["Delete","Delete the selection"],["Ctrl+click","Turn a fitting 45° (Select tool)"],["F8","Ortho on / off (Shift inverts)"],["F9","Snap on / off (Shift inverts)"],["Right-click","Menu for what is under the cursor; finishes a strip or cut"],["?","This list"]];
 for(const k in TOOLKEYS){const T=TOOLKEYS[k];if(!T.btn||!/^[a-z]$/.test(k))continue;const b=$(T.btn);if(b&&b.title&&!/\(\w\)$/.test(b.title))b.title+=" ("+k.toUpperCase()+")";}
 function showKeySheet(){
   let o=$("keySheet");
@@ -7196,6 +7239,148 @@ function showKeySheet(){
   o.querySelector(".xbtn").onclick=()=>{o.hidden=true;};
   o.hidden=false;
 }
+// ---------------- STATUS BAR + RIGHT-CLICK MENU (Gus 30/11/2026) ----------------
+// CAD convention: the bar under the plan always says where the cursor is, what
+// the light is there, which tool is live and which drafting aids are on; the
+// right button offers what can be done to the thing under it.
+var MODE_NAME={place:"Place fittings",select:"Select",rooms:"Rooms",cutwall:"Cut wall",furn:"Furniture",measure:"Measure",
+  calibrate:"Calibrate",pan:"Move drawing",movegrid:"Move grid",detect:"Find fittings",plotarea:"Plot area"};
+function sbLuxAt(p){
+  const R=result;if(!p||!R||!R.grid||!R.grid.length)return null;
+  const rv=roomVals(),L=rv.length,W=rv.width;if(p.x<0||p.y<0||p.x>L||p.y>W)return null;
+  const ix=Math.min(R.nx-1,Math.floor(p.x/L*R.nx)),iy=Math.min(R.ny-1,Math.floor(p.y/W*R.ny));
+  return R.grid[iy*R.nx+ix];
+}
+function sbUpdate(){
+  const T=$("sbTool");if(!T)return;
+  if(!MODE_NAME)return;let t=MODE_NAME[mode]||mode;
+  if(mode==="place"){const f=fixtures.find(x=>x.id===activeFixture);t="Place "+(f?(f.code||f.name):"fitting");}
+  if(stripDraw)t="Drawing LED strip — right-click / Enter to finish";
+  T.textContent=t;
+  const n=typeof selCount==="function"?selCount():0;
+  $("sbSel").textContent=n>1?n+" selected":(selected!=null?"1 fitting selected":"");
+  $("sbZoom").textContent=Math.round(viewZoom*100)+"%";
+  $("sbOrtho").classList.toggle("on",orthoLock);$("sbSnap").classList.toggle("on",snapLock);
+  // the basis the figures are quoted on, so a departure from AS/NZS 1680 is visible
+  const S=$("sbStd"),fr=typeof focusRoom==="function"?focusRoom():null;
+  const wp=fr&&typeof roomWp==="function"?roomWp(fr):parseFloat($("rWp").value);
+  const ex=$("excl05")&&$("excl05").checked, mf=parseFloat($("rMf").value)||0;
+  S.textContent="AS/NZS 1680 · MF "+mf.toFixed(2)+" · WP "+(+wp).toFixed(2)+" m"+(ex?"":" · perimeter incl.");
+  S.classList.toggle("warn",!ex);
+  S.title=(ex?"Quoted per AS/NZS 1680.4: maintained illuminance, U0 = Emin/Eavg, 0.5 m perimeter excluded (Cl 1.3.11).":
+    "The 0.5 m perimeter strip is INCLUDED — fine for matching a designer's AGi32 figures, not the AS/NZS 1680.4 reference surface.")+" Click to review the plot parameters.";
+}
+function sbCursor(p){
+  const a=$("sbXY"),b=$("sbLux");if(!a)return;
+  if(!p){a.textContent="X — · Y —";b.textContent="— lx";return;}
+  a.textContent="X "+p.x.toFixed(2)+" · Y "+p.y.toFixed(2)+" m";
+  const rv=roomVals(),inP=p.x>=0&&p.y>=0&&p.x<=rv.length&&p.y<=rv.width;
+  const v=!inP?null:(typeof luxAt==="function"?luxAt(p.x,p.y):sbLuxAt(p));b.textContent=v==null?"— lx":Math.round(v)+" lx";
+}
+cv.addEventListener("pointermove",e=>{try{sbCursor(toRoomRaw(e));}catch(_){}});
+cv.addEventListener("pointerleave",()=>sbCursor(null));
+function toggleOrtho(){orthoLock=!orthoLock;sbUpdate();draw();}
+function toggleSnap(){snapLock=!snapLock;sbUpdate();draw();}
+$("sbOrtho").onclick=toggleOrtho;$("sbSnap").onclick=toggleSnap;
+$("sbStd").onclick=()=>{const s=settingsShown();if(!s.includes("plot")){s.push("plot");applySettingsPanels(s);}
+  setTab("setup");const p=$("setsec-plot");if(p){p.hidden=false;p.scrollIntoView({block:"nearest",behavior:"smooth"});}};
+window.addEventListener("keydown",e=>{
+  const typing=document.activeElement&&/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+  if(typing)return;
+  if(e.key==="F8"){e.preventDefault();toggleOrtho();}
+  else if(e.key==="F9"){e.preventDefault();toggleSnap();}
+});
+// --- the menu ---
+function ctxClose(){const m=$("ctxMenu");if(m)m.hidden=true;}
+function ctxOpen(x,y,items){
+  let m=$("ctxMenu");
+  if(!m){m=document.createElement("div");m.id="ctxMenu";m.setAttribute("role","menu");document.body.appendChild(m);
+    m.addEventListener("contextmenu",e=>e.preventDefault());}
+  m.innerHTML="";
+  for(const it of items){
+    if(it==="-"){if(m.lastChild&&m.lastChild.tagName!=="HR")m.appendChild(document.createElement("hr"));continue;}
+    if(it.h){const h=document.createElement("div");h.className="cm-h";h.textContent=it.h;m.appendChild(h);continue;}
+    const b=document.createElement("button");b.type="button";b.setAttribute("role","menuitem");
+    if(it.danger)b.className="dng";b.disabled=!!it.off;
+    b.innerHTML=`<span>${it.on?"✓ ":""}${String(it.t).replace(/</g,"&lt;")}</span>${it.k?`<span class="k">${it.k}</span>`:""}`;
+    b.onclick=()=>{ctxClose();it.fn();};
+    m.appendChild(b);
+  }
+  if(m.lastChild&&m.lastChild.tagName==="HR")m.lastChild.remove();
+  m.hidden=false;
+  const r=m.getBoundingClientRect();
+  m.style.left=Math.max(4,Math.min(x,innerWidth-r.width-6))+"px";
+  m.style.top=Math.max(4,Math.min(y,innerHeight-r.height-6))+"px";
+  const f=m.querySelector("button:not(:disabled)");if(f)f.focus({preventScroll:true});
+}
+window.addEventListener("pointerdown",e=>{const m=$("ctxMenu");if(m&&!m.hidden&&!m.contains(e.target))ctxClose();},true);
+window.addEventListener("keydown",e=>{const m=$("ctxMenu");if(!m||m.hidden)return;
+  if(e.key==="Escape"){ctxClose();e.preventDefault();e.stopImmediatePropagation();return;}
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();e.stopImmediatePropagation();
+    const bs=[...m.querySelectorAll("button:not(:disabled)")],i=bs.indexOf(document.activeElement);
+    bs[(i+(e.key==="ArrowDown"?1:-1)+bs.length)%bs.length].focus();}},true);
+window.addEventListener("blur",ctxClose);window.addEventListener("resize",ctxClose);
+function ctxSelectLights(ids){if(mode!=="select")setMode("select");selClear();for(const id of ids)selSet.L.add(id);selSync();selFitKey="";draw();}
+function ctxAddLight(src,pos){
+  const l={id:nextLightId++,fixtureId:src.fixtureId,x:+pos.x.toFixed(2),y:+pos.y.toFixed(2)};
+  if(src.rot)l.rot=src.rot;if(src.mh!=null)l.mh=src.mh;
+  withUndo(()=>{lights.push(l);selected=l.id;refresh();});
+}
+cv.addEventListener("contextmenu",e=>{
+  e.preventDefault();
+  if(viewPanStart||spaceDown)return;
+  // Mid-command, the right button does what Enter does in CAD: finish the
+  // strip or the cut. A half-picked two-point command is cancelled instead.
+  if(stripDraw||(mode==="cutwall"&&cutPts.length)){
+    window.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));sbUpdate();return;}
+  if(calA||measA||roomA||furnA||detA){calA=null;measA=null;roomA=null;furnA=null;detA=null;draw();return;}
+  const p=toRoomRaw(e), items=[];
+  const lt=hitLight(p), f=lt&&fixtures.find(x=>x.id===lt.fixtureId);
+  const nSel=selCount();
+  if(nSel>1&&mode==="select"){
+    items.push({h:nSel+" selected"},
+      {t:"Delete selection",k:"Del",danger:true,fn:()=>selDelete()},
+      {t:"Clear selection",k:"Esc",fn:()=>{selClear();selSync();draw();}},"-");
+  }else if(lt&&f){
+    const same=lights.filter(l=>setKeyOf(l)===setKeyOf(lt)).map(l=>l.id), type=lights.filter(l=>l.fixtureId===f.id).map(l=>l.id);
+    items.push({h:(f.code||"")+" · "+n2(mhOf(lt,f))+" m"},
+      {t:"Properties",fn:()=>{selected=lt.id;activeFixture=f.id;renderFixtures();refresh();}},
+      {t:"Select "+same.length+" with the same settings",off:same.length<2,fn:()=>ctxSelectLights(same)},
+      {t:"Select all "+type.length+" "+(f.code||"of this type"),off:type.length<2,fn:()=>ctxSelectLights(type)},
+      "-",
+      {t:"Rotate 45°",k:"R",fn:()=>withUndo(()=>{lt.rot=((lt.rot||0)+45)%360;refresh();})},
+      {t:"Copy",k:"Ctrl+C",fn:()=>{fitClip={fixtureId:lt.fixtureId,rot:lt.rot||0,x:lt.x,y:lt.y,mh:lt.mh};}},
+      {t:"Duplicate",fn:()=>ctxAddLight(lt,{x:lt.x+0.6,y:lt.y+0.6})},
+      {t:"Delete",k:"Del",danger:true,fn:()=>withUndo(()=>{lights=lights.filter(l=>l.id!==lt.id);if(selected===lt.id)selected=null;selSet.L.delete(lt.id);refresh();})},
+      "-");
+  }else{
+    const o=obstructions.slice().reverse().find(o=>p.x>=o.x0&&p.x<=o.x1&&p.y>=o.y0&&p.y<=o.y1);
+    const r=!o&&roomContaining(p);
+    if(o){
+      items.push({h:"Furniture · "+n2(o.h)+" m high"},
+        {t:"Edit",fn:()=>{setMode("furn");selectedObst=o.id;renderFurniture();draw();}},
+        {t:"Delete",k:"Del",danger:true,fn:()=>withUndo(()=>{obstructions=obstructions.filter(z=>z.id!==o.id);if(selectedObst===o.id)selectedObst=null;renderFurniture();refresh();})},"-");
+    }else if(r){
+      const inR=lights.filter(l=>pip({x:l.x,y:l.y},r.pts)).map(l=>l.id);
+      items.push({h:r.name||"Room"},
+        {t:"Edit room",fn:()=>{setMode("rooms");selectedRoom=r.id;renderRooms();draw();}},
+        {t:"Select its "+inR.length+" fitting"+(inR.length===1?"":"s"),off:!inR.length,fn:()=>ctxSelectLights(inR)},
+        {t:"Delete room",danger:true,fn:()=>withUndo(()=>{rooms=rooms.filter(z=>z.id!==r.id);if(selectedRoom===r.id)selectedRoom=null;renderRooms();refresh();})},"-");
+    }
+  }
+  if(fitClip)items.push({t:"Paste fitting here",k:"Ctrl+V",fn:()=>ctxAddLight(fitClip,p)});
+  if(lastCmd&&MODE_NAME[lastCmd])items.push({t:"Repeat "+MODE_NAME[lastCmd],k:"Enter",fn:()=>setMode(lastCmd)});
+  if(mode!=="place"){const af=fixtures.find(x=>x.id===activeFixture);
+    items.push({t:"Place "+(af?(af.code||af.name):"fittings"),fn:()=>setMode("place")});}
+  items.push({t:"Select",k:"V",off:mode==="select",fn:()=>setMode("select")},
+    {t:"Measure",k:"M",fn:()=>setMode("measure")},
+    "-",
+    {t:"Zoom to fit",k:"F",fn:()=>$("zoomFit").click()},
+    {t:"Ortho",k:"F8",on:orthoLock,fn:toggleOrtho},
+    {t:"Snap",k:"F9",on:snapLock,fn:toggleSnap},
+    {t:"Keyboard shortcuts",k:"?",fn:showKeySheet});
+  ctxOpen(e.clientX,e.clientY,items);
+});
 window.addEventListener("keydown",e=>{if(e.key==="Escape"){const o=$("keySheet");if(o&&!o.hidden){o.hidden=true;e.stopImmediatePropagation();}}},true);
 window.addEventListener("keydown",e=>{
   const typing=document.activeElement&&(document.activeElement.tagName==="INPUT"||document.activeElement.tagName==="SELECT");

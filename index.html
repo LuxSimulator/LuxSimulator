@@ -682,6 +682,7 @@
     <section>
       <div class="sect-t">Rooms</div>
       <div class="note">Click a room's name to rename it — use the real tenancy or area name and it carries through to the plan and the report.</div>
+      <button class="btn sm" id="newRoomBtn" type="button" style="width:100%;margin:0 0 8px;border-color:var(--accent);color:var(--accent);font-weight:700" title="Draw a new room: click two opposite corners on the plan (B)">+ New room</button>
       <div id="roomList"></div>
       <div class="note" id="roomsEmpty" title="Click two corners on empty space to create one, as many as you wish, at any point in the process. Click a room to select and drag; click a corner to pick it up and click to drop; click an edge to add a corner. Boundaries act as walls (toggle under Display). The report breaks fittings and power down per room.">No rooms yet — 🏠 on the toolbar, then click two corners.</div>
     </section>
@@ -8064,6 +8065,7 @@ $("clearRooms").onclick=()=>{
   renderRooms();refresh();
 };
 $("furnBtn").onclick=()=>{setMode(mode==="furn"?"place":"furn");renderFurniture();};
+$("newRoomBtn").onclick=()=>{selectedRoom=null;if(mode!=="rooms")setMode("rooms");else{roomA=null;draw();}renderRooms();const b=$("modeBanner");if(b){b.style.display="block";b.textContent="New room: click the FIRST corner on the plan, then the opposite corner. Esc to cancel.";}cv.focus&&cv.focus();};
 $("vplaneBtn").onclick=()=>{setMode(mode==="vplane"?"place":"vplane");renderVplanes();};
 $("panBtn").onclick=()=>setMode(mode==="pan"?"place":"pan");
 function fitPlot(){

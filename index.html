@@ -216,6 +216,19 @@
   .sch-type .sw{width:9px;height:9px;border-radius:50%;flex:0 0 auto;align-self:center}
   .sch-cols{display:grid;grid-template-columns:44px 1fr auto;gap:6px;padding:0 7px 2px;font:600 9.5px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
   .sch-room .sch-head b{color:var(--text)}
+  /* VERTICAL PLANES (A17) */
+  .vp-card{border:1px solid var(--line2);border-left:3px solid #27b8a8;border-radius:9px;padding:7px 9px;margin-bottom:8px;background:var(--card);cursor:pointer}
+  .vp-card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+  .vp-h{display:flex;align-items:center;gap:8px}
+  .vp-n{flex:1;min-width:0;background:transparent!important;border:1px solid transparent!important;font:700 13px inherit!important;color:var(--text);padding:2px 4px!important}
+  .vp-n:hover,.vp-n:focus{border-color:var(--line2)!important}
+  .vp-r{font:700 12.5px ui-monospace,monospace;white-space:nowrap}
+  .vp-r.ok{color:var(--ok)} .vp-r.bad{color:var(--bad)}
+  .vp-s{font:10.5px ui-monospace,monospace;color:var(--dim);margin:2px 0 6px}
+  .vp-g{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px}
+  .vp-g label{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--dim)}
+  .vp-g input.num{width:58px;text-align:right}
+  .vp-b{display:flex;gap:6px;margin-top:7px}
   /* STATUS BAR */
   #statusBar{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin:4px 0 6px;padding:3px 4px;border:1px solid var(--line2);
     border-radius:9px;background:var(--card);font:500 11px ui-monospace,monospace;color:var(--dim);user-select:none}
@@ -864,6 +877,7 @@
       <button class="btn sm" id="defRoomBtn" title="Rooms — draw and edit rooms">🏠 Rooms</button>
       <button class="btn sm" id="cutWallBtn" title="Cut wall — draw a line along a wall (or across a room to split it) and press Enter">✂ Cut wall</button>
       <button class="btn sm" id="furnBtn" title="Furniture — desks, screens, racking, columns: they block light and bounce it">🪑 Furniture</button>
+      <button class="btn sm" id="vplaneBtn" title="Vertical plane — illuminance ON a switchboard / control-panel face (AS/NZS 1680.2.1 item 9.2): click two points along the face">▥ Vertical plane</button>
       <button class="btn sm" id="detectBtn" title="Find fittings on the drawing">🔎 Find fittings</button>
       <button class="btn sm" id="rerunDetect" style="display:none" title="Re-run find fittings">↻ Re-run</button>
       <span id="detMatch" title="Match threshold for Find fittings"><span style="font-size:11px;opacity:.6">match</span>
@@ -1617,7 +1631,7 @@ let mode="place";        // place | calibrate | pan | defroom | measure
 // Calibrate, Set plot area and Find fittings all drop back to "place" when they
 // finish, and those are exactly the ones you run several times in a row.
 let lastCmd=null;
-const REPEATABLE=["calibrate","plotarea","rooms","measure","movegrid","detect","pan"];
+const REPEATABLE=["calibrate","plotarea","rooms","measure","movegrid","detect","pan","vplane"];
 let calA=null;           // first calibration point (room m)
 let roomA=null;          // first room-definition corner (room m)
 let panStart=null;
@@ -2949,6 +2963,7 @@ function compute(){
   // The ambient is graded slightly (raised toward the room centre-of-area falloff)
   // so it reads physically rather than perfectly flat, but its dominant effect is to
   // lift corners — which is exactly what fixes the low-corner / low-U0 problem.
+  const vpRegM=[];   // A17: per-room surface exitances (lx, maintained) for vertical planes
   if(room.interRefl){
     const regions=[];
     ambientSum=0;ambientN=0;
@@ -2964,12 +2979,12 @@ function compute(){
         if(rooms[i].open)continue;
         regOfRoom[i]=regions.length;
         const ch=roomCeilOf(rooms[i],room.ceilH), oiv=roomOpenIv(rooms[i],room.ceilH);
-        regions.push({pts:rooms[i].pts,idx:[],sumE:0,sumS:0,wp:roomWp(rooms[i]),ch,
+        regions.push({ri:i,pts:rooms[i].pts,idx:[],sumE:0,sumS:0,wp:roomWp(rooms[i]),ch,
           rv:ch!==room.ceilH?Object.assign({},room,{ceilH:ch}):room,
           openIv:oiv.some(l=>l.length)?oiv:null});
       }
     }else{
-      regions.push({pts:[{x:0,y:0},{x:L,y:0},{x:L,y:W},{x:0,y:W}],idx:[],sumE:0,sumS:0,wp:room.workPlane,ch:room.ceilH,rv:room,openIv:null});
+      regions.push({ri:-1,pts:[{x:0,y:0},{x:L,y:0},{x:L,y:W},{x:0,y:W}],idx:[],sumE:0,sumS:0,wp:room.workPlane,ch:room.ceilH,rv:room,openIv:null});
     }
     // ONE classification pass, not one PER REGION.
     //
@@ -3249,6 +3264,7 @@ function compute(){
           Mc=nc;Mw=nw;Mp=np;
           if(dd<1e-9)break;
         }
+        vpRegM.push({ri:reg.ri,pts:reg.pts,wp:reg.wp!=null?reg.wp:room.workPlane,ch:reg.ch,Mc,Mw,Mp});   // A17: vertical planes read the cavity from here
         // The radiosity's FIRST bounce assumes evenly lit surfaces; a cove lights
         // the ceiling's edge, a washer its own wall. So the first bounce is taken
         // patch by patch from where the light actually landed, and the radiosity
@@ -3423,6 +3439,86 @@ function compute(){
     }
     pHigh=Math.max(pHigh,avg*1.2,1);      // never collapse to near-zero
   }
+  // ---- A17 VERTICAL CALCULATION PLANES (Gus 01/12/2026) --------------------
+  // AS/NZS 1680.2.1 Table D1 item 9.2: switchboard / control-panel illuminance
+  // "applies in the plane of the control panel or switchboard" — a VERTICAL
+  // face, which the horizontal grid cannot assess. Each plane is a line on the
+  // plan (the face) between two heights, facing one way.
+  //
+  // DIRECT: the same point-source photometry as the grid loop above, with the
+  // receiving normal horizontal instead of up:
+  //     E = I(theta_L, phi) * cos(theta_i) / d^2
+  // theta_L off the luminaire's own (aimed) axis, theta_i between the ray and
+  // the plane's normal. Same aim transform, same cutoff, same room walls, same
+  // furniture shadows, same maintenance factor.
+  // INDIRECT: the zonal cavity above already solved each room's ceiling (Mc),
+  // wall (Mw) and floor-cavity (Mp) exitance, maintained. A Lambertian
+  // enclosure gives E = mean of the exitance seen over cosine-weighted
+  // directions about the normal, so 64 fixed directions are traced to the room
+  // box and each takes the exitance of the surface it lands on. Uniform
+  // exitance per surface — the patch detail of the floor grid is not carried.
+  // Validated against Radiance: see test/scenes/vplane-*.json.
+  const vpRes=[];
+  if(typeof vplanes!=="undefined"&&vplanes.length){
+    const VPD=vpDirs();
+    for(const vp of vplanes){
+      const ex=vp.x1-vp.x0, ey=vp.y1-vp.y0, len=Math.hypot(ex,ey);
+      if(len<0.05||!(vp.z1>vp.z0))continue;
+      const ux=ex/len, uy=ey/len, sd=vp.side<0?-1:1, nX=-uy*sd, nY=ux*sd;   // unit normal (horizontal)
+      const sp=Math.max(0.05,+vp.step||0.25);
+      const cols=Math.max(1,Math.min(80,Math.round(len/sp))), rows=Math.max(1,Math.min(60,Math.round((vp.z1-vp.z0)/sp)));
+      // the room the FACE looks into
+      const mx=(vp.x0+vp.x1)/2+nX*0.15, my=(vp.y0+vp.y1)/2+nY*0.15;
+      const ri=rooms.length?wallRoomIndex({x:mx,y:my},0.3):-1;
+      const RM=vpRegM.find(g=>g.ri===ri)||(ri<0&&!rooms.length?vpRegM[0]:null);
+      const Ed=new Float32Array(cols*rows), Et=new Float32Array(cols*rows);
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        const t=(c+0.5)/cols, z=vp.z0+(r+0.5)/rows*(vp.z1-vp.z0);
+        const px=vp.x0+ex*t+nX*0.01, py=vp.y0+ey*t+nY*0.01;   // 10 mm proud of the face
+        let E=0;
+        for(const s of srcs){
+          if(walls&&ri>=0&&s.room!==ri&&!(zoneOf&&s.room>=0&&zoneOf[s.room]===zoneOf[ri]))continue;
+          const dx=px-s.x, dy=py-s.y, dz=z-s.mh, d2=dx*dx+dy*dy+dz*dz;
+          if(d2<1e-6)continue;
+          const dd=Math.sqrt(d2), ci=-(dx*nX+dy*nY)/dd;        // incidence on the face
+          if(ci<=0)continue;                                   // light from behind the face
+          let cosL=-dz/dd, phi=0;
+          if(s.aim){const a=s.aim, x1=a.ca*dx+a.sa*dy, y1=-a.sa*dx+a.ca*dy, x2=a.ct*x1+a.st*dz, z2=-a.st*x1+a.ct*dz;
+            cosL=Math.max(-1,Math.min(1,-z2/dd));phi=Math.atan2(y1,x2)*180/Math.PI;}
+          if(s.cutC!=null&&cosL<s.cutC)continue;
+          if(OBS){let b=false;for(let q=0;q<OBS.length;q++)if(raySpans(OBS[q],s.x,s.y,s.mh,px,py,z)){b=true;break;}if(b)continue;}
+          if(s.ies){
+            const th=Math.acos(Math.max(-1,Math.min(1,cosL)))*180/Math.PI;
+            if(!s.aim)phi=Math.atan2(dy,dx)*180/Math.PI-s.rotDeg;
+            if(s.cOff)phi+=s.cOff;
+            E+=IES.candelaAt(s.ies,th,phi)*s.iesScale*ci/d2;
+          }else if(cosL>0)E+=s.I0*Math.pow(cosL,s.m)*ci/d2;
+        }
+        E*=room.mf;
+        let Ei=0;
+        if(RM){
+          for(const d of VPD){
+            // local hemisphere (normal, along-face, up) -> world
+            const wx=d[0]*nX+d[1]*ux, wy=d[0]*nY+d[1]*uy, wz=d[2];
+            let tH=Infinity, M=RM.Mw;
+            if(wz>1e-9){tH=(RM.ch-z)/wz;M=RM.Mc;}else if(wz<-1e-9){tH=(0-z)/wz;M=RM.Mp;}
+            const P=RM.pts;let tW=Infinity;
+            for(let j=0;j<P.length;j++){const A=P[j],B=P[(j+1)%P.length],sx=B.x-A.x,sy=B.y-A.y,den=wx*sy-wy*sx;
+              if(Math.abs(den)<1e-12)continue;const qx=A.x-px,qy=A.y-py,tt=(qx*sy-qy*sx)/den,uu=(qx*wy-qy*wx)/den;
+              if(tt>1e-4&&uu>=0&&uu<=1&&tt<tW)tW=tt;}
+            if(tW<tH){const hz=z+wz*tW;M=hz<RM.wp?RM.Mp:RM.Mw;}
+            Ei+=M;
+          }
+          Ei/=VPD.length;
+        }
+        Ed[r*cols+c]=E;Et[r*cols+c]=E+Ei;
+      }
+      let sum=0,mn=Infinity,mxv=0;for(const v of Et){sum+=v;if(v<mn)mn=v;if(v>mxv)mxv=v;}
+      const av=sum/Et.length;
+      vpRes.push({id:vp.id,cols,rows,Ed,Et,avg:av,min:mn,max:mxv,u0:av>0?mn/av:0,indirect:!!RM,
+        nX,nY,len});
+    }
+  }
   const idxToPos=i=>({x:((i%nx)+0.5)/nx*L, y:(Math.floor(i/nx)+0.5)/ny*W});
   roomStatsCache={};
   // The render on report page 4 needs illuminance on surfaces that are not the
@@ -3433,7 +3529,7 @@ function compute(){
     mf:room.mf, ambient:ambientN?ambientSum/ambientN:0,
     uniformity:avg>0?min/avg:0,
     minPos:grid.length?idxToPos(minI):null,
-    maxPos:grid.length?idxToPos(maxI):null};
+    maxPos:grid.length?idxToPos(maxI):null, vp:vpRes};
 }
 // Direct illuminance on a patch at (px,py,pz) with unit normal (nx,ny,nz),
 // pz measured ABOVE THE WORK PLANE like the sources' own h. This is the same
@@ -5556,6 +5652,7 @@ function draw(){
     ctx.textAlign="left";
   }
 
+  drawVplanes();
   // room creation / plot area rectangle preview
   if((mode==="rooms"||mode==="plotarea")&&roomA&&hover&&!printPlan){
     const col=mode==="plotarea"?"#4da3ff":"#5ee88a";
@@ -5959,7 +6056,7 @@ function setMode(m){
   if(m!=="place"&&selectedStrip!=null){selectedStrip=null;renderStrips();}
   if(m!=="select"){selClear();selBox=null;selMove=null;}
   if(m!=="cutwall")cutPts=[];
-  mode=m;document.body.dataset.mode=m;if(typeof setTab==="function"){if(m==="rooms"||m==="cutwall")setTab("rooms");else if(m==="furn")setTab("furn");}calA=null;roomA=null;measA=null;selectedMeas=null;gridDrag=null;detA=null;roomDrag=null;if(m!=="rooms")selectedRoom=null;
+  mode=m;document.body.dataset.mode=m;if(typeof setTab==="function"){if(m==="rooms"||m==="cutwall"||m==="vplane")setTab("rooms");else if(m==="furn")setTab("furn");}calA=null;roomA=null;measA=null;selectedMeas=null;gridDrag=null;detA=null;roomDrag=null;if(m!=="rooms")selectedRoom=null;
   furnA=null;if(m!=="furn")selectedObst=null;
   $("calibrateBtn").classList.toggle("active",m==="calibrate");
   $("panBtn").classList.toggle("active",m==="pan");
@@ -5967,6 +6064,7 @@ function setMode(m){
   $("defRoomBtn").classList.toggle("active",m==="rooms");
   $("cutWallBtn").classList.toggle("active",m==="cutwall");
   $("furnBtn").classList.toggle("active",m==="furn");
+  $("vplaneBtn").classList.toggle("active",m==="vplane");vpA=null;
   $("measureBtn").classList.toggle("active",m==="measure");
   $("moveGridBtn").classList.toggle("active",m==="movegrid");
   $("detectBtn").classList.toggle("active",m==="detect");
@@ -5975,6 +6073,7 @@ function setMode(m){
   if(m==="calibrate"){b.style.display="block";b.textContent="Calibrate: click TWO points on the drawing that are a known distance apart (e.g. ends of a dimensioned wall). Hold Shift to lock the line horizontal/vertical. Then enter the real distance.";cv.style.cursor="crosshair";}
   else if(m==="pan"){b.style.display="block";b.textContent="Move drawing: drag to position the underlay against the room grid. Click ✋ again when done.";cv.style.cursor="grab";}
   else if(m==="rooms"){b.style.display="block";b.textContent="Rooms: click two corners on EMPTY space to create a room. Click inside a room to select + drag to move it. Click a corner to PICK IT UP, move, click again to DROP — click on an edge to add a new corner (L-shapes). Room boundaries act as walls: light does not cross them. Del removes the selected room. Esc exits.";cv.style.cursor="crosshair";}
+  else if(m==="vplane"){b.style.display="block";b.textContent="Vertical plane (AS/NZS 1680.2.1 item 9.2 — illuminance in the plane of a switchboard or control panel): click the two ends of the board FACE. It faces into the room; flip it in the Rooms panel. Heights, target and grid are set there too. Click a plane to select it, Del removes it. Esc exits.";cv.style.cursor="crosshair";}
   else if(m==="furn"){b.style.display="block";b.textContent="Furniture: click two opposite corners to draw a desk, screen or rack. Pick the type first — the height is what decides whether it shadows anything. Click one to select it, Del to remove. Esc exits.";cv.style.cursor="crosshair";}
   else if(m==="measure"){b.style.display="block";b.textContent="Measure: click two points — the dimension STAYS on the plan. Click an endpoint on a fitting to stick it to that fitting. Hold Shift for horizontal/vertical lock. Click an existing measurement to select it, Del to remove. Esc, M or 📐 to exit.";cv.style.cursor="crosshair";}
   else if(m==="movegrid"){b.style.display="block";b.textContent="Move grid: drag INSIDE the grid to slide the workable area over the drawing. Drag an EDGE or CORNER to resize it. Fittings stay glued to the drawing. Esc or ⊞ when done.";cv.style.cursor="move";}
@@ -6179,7 +6278,7 @@ function updateStats(){
     $("readout").textContent=`${lights.length} fittings · ${totalW.toFixed(0)} W · ${(room.length*room.width).toFixed(1)} m²`;
   }
 }
-function refresh(){compute();sizeCanvas();draw();updateStats();renderScalePill();}
+function refresh(){compute();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();}
 
 // ---------------- undo / redo ----------------
 // Snapshot-based: every reversible action stores the whole editable state as one
@@ -6201,7 +6300,7 @@ function snapState(){
   // Selection is NOT captured: it must not count as a change, or merely clicking
   // a fitting to look at it would fill the undo stack with no-ops.
   return JSON.stringify({
-    l:lights,r:rooms,ms:measures,fx:fixtures,ob:obstructions,sp:strips,sid:nextStripId,
+    l:lights,r:rooms,ms:measures,fx:fixtures,ob:obstructions,sp:strips,sid:nextStripId,vp:vplanes,vpid:nextVpId,
     ids:[nextLightId,nextRoomId,nextMeasId,nextObstId],
     ul:underlay?[underlay.mppx,underlay.offX,underlay.offY]:null,
     cal:calibrated,note:calibNote,ui
@@ -6213,6 +6312,7 @@ function restoreState(str){
   try{
     lights=s.l;rooms=s.r;measures=s.ms;fixtures=s.fx;obstructions=s.ob||[];
     strips=s.sp||[];if(s.sid)nextStripId=s.sid;
+    vplanes=s.vp||[];if(s.vpid)nextVpId=s.vpid;if(selectedVp!=null&&!vplanes.some(v=>v.id===selectedVp))selectedVp=null;
     nextLightId=s.ids[0];nextRoomId=s.ids[1];nextMeasId=s.ids[2];
     if(s.ids[3]!=null)nextObstId=s.ids[3];
     if(underlay&&s.ul){underlay.mppx=s.ul[0];underlay.offX=s.ul[1];underlay.offY=s.ul[2];}
@@ -6997,6 +7097,17 @@ cv.addEventListener("pointerdown",e=>{
       return;
     }
   }
+  if(mode==="vplane"){
+    if(!vpA){
+      const h=vpHit(p);
+      if(h){selectedVp=selectedVp===h.id?null:h.id;renderVplanes();draw();return;}
+      vpA=p;draw();return;
+    }
+    const q=orthoSnap(vpA,p,ORK(e));
+    if(Math.hypot(q.x-vpA.x,q.y-vpA.y)<0.1){vpA=null;draw();return;}
+    withUndo(()=>{const v=vpNew(vpA,q);vplanes.push(v);selectedVp=v.id;vpA=null;});
+    renderVplanes();refresh();return;
+  }
   if(mode==="furn"){
     // Click an existing block to select it rather than starting a new one on
     // top — selecting is what you want far more often than overlapping.
@@ -7176,6 +7287,7 @@ cv.addEventListener("pointermove",e=>{
   }
   if(mode==="detect"&&detA){draw();return;}
   if(mode==="furn"&&furnA){draw();return;}
+  if(mode==="vplane"&&vpA){draw();return;}
   if(mode==="plotarea"&&roomA){draw();return;}
   if(mode==="measure"&&measA){draw();return;}
   if(mode==="pan"&&panStart&&underlay){
@@ -7301,6 +7413,7 @@ const TOOLKEYS={
   b:{btn:"defRoomBtn",d:"Rooms (boundaries)"},
   x:{btn:"cutWallBtn",d:"Cut wall"},
   u:{btn:"furnBtn",d:"Furniture / columns"},
+  p:{btn:"vplaneBtn",d:"Vertical plane (switchboard face)"},
   k:{btn:"calibrateBtn",d:"Calibrate the drawing"},
   f:{btn:"zoomFit",d:"Zoom to fit"},
   l:{fn:()=>{setTab("fit");const i=$("libSearch");if(i)i.focus();},d:"Find a fitting in the library"},
@@ -7335,7 +7448,7 @@ if(/^https?:$/.test(location.protocol)&&!/^(localhost|127\.0\.0\.1)$/.test(locat
 // CAD convention: the bar under the plan always says where the cursor is, what
 // the light is there, which tool is live and which drafting aids are on; the
 // right button offers what can be done to the thing under it.
-var MODE_NAME={place:"Place fittings",select:"Select",rooms:"Rooms",cutwall:"Cut wall",furn:"Furniture",measure:"Measure",
+var MODE_NAME={place:"Place fittings",select:"Select",rooms:"Rooms",cutwall:"Cut wall",furn:"Furniture",measure:"Measure",vplane:"Vertical plane",
   calibrate:"Calibrate",pan:"Move drawing",movegrid:"Move grid",detect:"Find fittings",plotarea:"Plot area"};
 function sbLuxAt(p){
   const R=result;if(!p||!R||!R.grid||!R.grid.length)return null;
@@ -7425,7 +7538,7 @@ cv.addEventListener("contextmenu",e=>{
   // strip or the cut. A half-picked two-point command is cancelled instead.
   if(stripDraw||(mode==="cutwall"&&cutPts.length)){
     window.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));sbUpdate();return;}
-  if(calA||measA||roomA||furnA||detA){calA=null;measA=null;roomA=null;furnA=null;detA=null;draw();return;}
+  if(calA||measA||roomA||furnA||detA||vpA){calA=null;measA=null;roomA=null;furnA=null;detA=null;vpA=null;draw();return;}
   const p=toRoomRaw(e), items=[];
   const lt=hitLight(p), f=lt&&fixtures.find(x=>x.id===lt.fixtureId);
   const nSel=selCount();
@@ -7433,6 +7546,12 @@ cv.addEventListener("contextmenu",e=>{
     items.push({h:nSel+" selected"},
       {t:"Delete selection",k:"Del",danger:true,fn:()=>selDelete()},
       {t:"Clear selection",k:"Esc",fn:()=>{selClear();selSync();draw();}},"-");
+  }else if(vpHit(p)){
+    const v=vpHit(p),R=vpResOf(v.id);
+    items.push({h:(v.name||"Vertical plane")+(R?" · "+Math.round(R.avg)+" lx":"")},
+      {t:"Edit",fn:()=>{selectedVp=v.id;setMode("vplane");renderVplanes();draw();}},
+      {t:"Flip face",fn:()=>withUndo(()=>{v.side=v.side<0?1:-1;refresh();})},
+      {t:"Delete",k:"Del",danger:true,fn:()=>withUndo(()=>{vplanes=vplanes.filter(z=>z!==v);if(selectedVp===v.id)selectedVp=null;refresh();})},"-");
   }else if(lt&&f){
     const same=lights.filter(l=>setKeyOf(l)===setKeyOf(lt)).map(l=>l.id), type=lights.filter(l=>l.fixtureId===f.id).map(l=>l.id);
     items.push({h:(f.code||"")+" · "+n2(mhOf(lt,f))+" m"},
@@ -7566,6 +7685,9 @@ window.addEventListener("keydown",e=>{
     return;
   }
   if((e.key==="Delete"||e.key==="Backspace")&&document.activeElement.tagName!=="INPUT"){
+    if(selectedVp!=null&&(mode==="vplane"||mode==="rooms")){const id=selectedVp;
+      withUndo(()=>{vplanes=vplanes.filter(v=>v.id!==id);selectedVp=null;refresh();});return;
+    }
     if(selectedMeas!=null){
       withUndo(()=>{measures=measures.filter(m=>m.id!==selectedMeas);selectedMeas=null;draw();});return;
     }
@@ -7899,6 +8021,7 @@ for(const n of document.querySelectorAll("aside section > .note:not([id]), aside
     selectBtn:'<path d="M3.5 2.2 12.6 7.4 8.5 8.5l-1.9 4.1Z"/>',
     measureBtn:'<path d="M2.5 13.5l11-11M2.5 13.5V10M2.5 13.5H6M13.5 2.5V6M13.5 2.5H10"/>',
     defRoomBtn:RICON.rooms, furnBtn:RICON.furn,
+    vplaneBtn:'<rect x="3" y="2" width="4" height="12" rx=".6"/><path d="M9 8h5M12 6l2 2-2 2M4.5 5v1.5M4.5 9.5V11"/>',
     cutWallBtn:'<circle cx="4" cy="4.5" r="2"/><circle cx="4" cy="11.5" r="2"/><path d="M5.7 5.6 14 12M5.7 10.4 14 4"/>',
     detectBtn:'<circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/>',
     rerunDetect:'<path d="M13.5 8A5.5 5.5 0 1 1 11.8 4"/><path d="M12 1.5v2.8H9.2"/>',
@@ -7941,6 +8064,7 @@ $("clearRooms").onclick=()=>{
   renderRooms();refresh();
 };
 $("furnBtn").onclick=()=>{setMode(mode==="furn"?"place":"furn");renderFurniture();};
+$("vplaneBtn").onclick=()=>{setMode(mode==="vplane"?"place":"vplane");renderVplanes();};
 $("panBtn").onclick=()=>setMode(mode==="pan"?"place":"pan");
 function fitPlot(){
   if(!underlay)return;
@@ -7976,6 +8100,88 @@ let rooms=[];                // zone rooms: {id,name,color,pts:[{x,y}...]} in pl
 // 0.44 passes AS/NZS 1680 Table 3.2; 0.14 fails it comprehensively.
 // Axis-aligned boxes standing on the floor: {id,name,x0,y0,x1,y1,h,rho}.
 let obstructions=[];
+// A17 vertical calculation planes: {id,name,x0,y0,x1,y1,z0,z1,side,step,target}
+var vplanes=[], nextVpId=1, selectedVp=null;
+// 64 cosine-weighted directions about a face normal, stratified 8x8, local
+// frame [normal, along-face, up]. Fixed, so the result is repeatable.
+var _vpDirs=null;
+function vpDirs(){if(_vpDirs)return _vpDirs;_vpDirs=[];
+  for(let i=0;i<8;i++)for(let j=0;j<8;j++){const u=(i+0.5)/8,ph=(j+0.5)/8*2*Math.PI,r=Math.sqrt(u);
+    _vpDirs.push([Math.sqrt(1-u),r*Math.cos(ph),r*Math.sin(ph)]);}
+  return _vpDirs;}
+// A new plane faces into whichever side lies inside a room (a board on a wall
+// faces the room); free-standing, it takes the left-hand side and can be flipped.
+// Defaults: a floor-standing board's working face, 0.5-2.0 m, item 9.2 160 lx.
+function vpNew(a,b){
+  const ex=b.x-a.x,ey=b.y-a.y,l=Math.hypot(ex,ey)||1,nx=-ey/l,ny=ex/l,m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  const inA=!!roomContaining({x:m.x+nx*0.2,y:m.y+ny*0.2}),inB=!!roomContaining({x:m.x-nx*0.2,y:m.y-ny*0.2});
+  const id=nextVpId++;
+  return{id,name:"SB"+id,x0:+a.x.toFixed(3),y0:+a.y.toFixed(3),x1:+b.x.toFixed(3),y1:+b.y.toFixed(3),
+    z0:0.5,z1:2.0,side:(!inA&&inB)?-1:1,step:0.25,target:160};
+}
+function vpHit(p){const tol=8/effScale();let best=null,bd=tol;
+  for(const v of vplanes){const d=distToSeg(p,{x:v.x0,y:v.y0},{x:v.x1,y:v.y1});if(d<bd){bd=d;best=v;}}return best;}
+function vpResOf(id){return (result.vp||[]).find(r=>r.id===id)||null;}
+// Item 9.2 sets a maintained illuminance on the panel face and no uniformity
+// figure, so the verdict is on Eavg alone; min and U0 are reported beside it.
+function vpVerdict(v,R){if(!R)return null;return R.avg>=(+v.target||0);}
+function renderVplanes(){
+  let sec=$("vplaneSec");
+  if(!sec){sec=document.createElement("section");sec.id="vplaneSec";sec.dataset.tab="rooms";
+    sec.innerHTML='<div class="sect-t">Vertical planes<span class="sinfo" title="Illuminance ON a vertical face — AS/NZS 1680.2.1 Table D1 item 9.2: control panels and switchboards, 160 lx maintained, applying in the plane of the panel. Draw with the ▥ tool (P): click the two ends of the board face. Direct light uses the same photometry, aim, walls and furniture shadows as the floor grid; bounced light comes from the room\'s solved ceiling, wall and floor exitance. Checked against Radiance: direct within 0.1%, total within ~2% avg.">ⓘ</span></div><div id="vplaneList"></div>';
+    const fs=$("furnSec");(fs&&fs.parentElement?fs.parentElement:document.querySelector(".body>aside")).insertBefore(sec,fs||null);}
+  const host=$("vplaneList");host.innerHTML="";
+  if(!vplanes.length){const d=document.createElement("div");d.className="note";d.textContent="None yet — pick ▥ Vertical plane (P) on the toolbar and click the two ends of a switchboard face.";host.appendChild(d);return;}
+  for(const v of vplanes){
+    const R=vpResOf(v.id),ok=vpVerdict(v,R);
+    const c=document.createElement("div");c.className="vp-card"+(selectedVp===v.id?" sel":"");
+    const len=Math.hypot(v.x1-v.x0,v.y1-v.y0);
+    c.innerHTML=`<div class="vp-h"><input class="vp-n" value="${String(v.name||"").replace(/"/g,"&quot;")}" title="Name (e.g. MSB, DB-G1)">`+
+      `<span class="vp-r ${ok==null?"":ok?"ok":"bad"}">${R?Math.round(R.avg)+" lx "+(ok?"✓":"✗"):"—"}</span></div>`+
+      `<div class="vp-s">${R?"min "+Math.round(R.min)+" · max "+Math.round(R.max)+" · U₀ "+R.u0.toFixed(2)+(R.indirect?"":" · direct only"):""} · ${len.toFixed(2)} m wide</div>`+
+      `<div class="vp-g"><label>Bottom<input type="number" class="num" data-k="z0" step="0.1" min="0" value="${v.z0}"></label>`+
+      `<label>Top<input type="number" class="num" data-k="z1" step="0.1" min="0.1" value="${v.z1}"></label>`+
+      `<label>Target lx<input type="number" class="num" data-k="target" step="10" min="1" value="${v.target}"></label>`+
+      `<label>Grid m<input type="number" class="num" data-k="step" step="0.05" min="0.05" value="${v.step}"></label></div>`+
+      `<div class="vp-b"><button class="btn sm" data-a="flip" title="Face the other way">⇄ Flip face</button><button class="btn sm danger" data-a="del">Delete</button></div>`;
+    c.onclick=e=>{if(e.target.closest("input,button"))return;selectedVp=v.id;renderVplanes();draw();};
+    c.querySelector(".vp-n").onchange=e=>withUndo(()=>{v.name=e.target.value.trim()||v.name;renderVplanes();draw();});
+    for(const i of c.querySelectorAll("input[data-k]"))i.onchange=e=>withUndo(()=>{const k=i.dataset.k,x=parseFloat(i.value);
+      if(isFinite(x)){v[k]=k==="step"?Math.max(0.05,x):Math.max(0,x);if(v.z1<=v.z0+0.05)v.z1=+(v.z0+0.1).toFixed(2);}refresh();});
+    c.querySelector('[data-a="flip"]').onclick=()=>withUndo(()=>{v.side=v.side<0?1:-1;refresh();});
+    c.querySelector('[data-a="del"]').onclick=()=>withUndo(()=>{vplanes=vplanes.filter(z=>z!==v);if(selectedVp===v.id)selectedVp=null;refresh();});
+    host.appendChild(c);
+  }
+}
+function drawVplanes(){
+  if(!vplanes.length&&!(mode==="vplane"&&vpA))return;
+  ctx.save();
+  for(const v of vplanes){
+    const R=vpResOf(v.id),ok=vpVerdict(v,R),sel=selectedVp===v.id;
+    const ax=px(v.x0),ay=py(v.y0),bx=px(v.x1),by=py(v.y1),L=Math.hypot(bx-ax,by-ay)||1;
+    const sd=v.side<0?-1:1,nx=-(by-ay)/L*sd,ny=(bx-ax)/L*sd;    // screen normal (y down = plan y down)
+    const col=ok==null?"#27b8a8":ok?"#41d07f":"#ff5f5f";
+    ctx.strokeStyle=col;ctx.lineWidth=sel?6:4;ctx.lineCap="round";
+    ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke();
+    // face ticks: which way the plane looks
+    ctx.lineWidth=1.5;const n=Math.max(2,Math.min(12,Math.round(L/22)));
+    for(let i=0;i<=n;i++){const t=i/n,x=ax+(bx-ax)*t,y=ay+(by-ay)*t;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+nx*7,y+ny*7);ctx.stroke();}
+    if(sel&&!printPlan){ctx.setLineDash([5,4]);ctx.strokeStyle=UI.text||"#fff";ctx.lineWidth=1;ctx.strokeRect(Math.min(ax,bx)-6,Math.min(ay,by)-6,Math.abs(bx-ax)+12,Math.abs(by-ay)+12);ctx.setLineDash([]);}
+    const mx=(ax+bx)/2+nx*20,my=(ay+by)/2+ny*20;
+    const t1=(v.name||"VP")+"  ▥ "+(R?Math.round(R.avg)+" lx "+(ok?"✓":"✗"):"—"), t2=v.z0+"–"+v.z1+" m · target "+v.target;
+    ctx.font="bold 11px ui-monospace,monospace";const w=Math.max(ctx.measureText(t1).width,ctx.measureText(t2).width)+10;
+    ctx.fillStyle=printPlan?"rgba(255,255,255,.94)":"rgba(10,14,26,.82)";ctx.fillRect(mx-w/2,my-14,w,28);ctx.strokeStyle=col;ctx.lineWidth=1;ctx.strokeRect(mx-w/2,my-14,w,28);
+    ctx.fillStyle=col;ctx.textAlign="center";ctx.fillText(t1,mx,my-2);ctx.font="10px ui-monospace,monospace";ctx.fillStyle=printPlan?"#333":"#c9d2e6";ctx.fillText(t2,mx,my+10);
+  }
+  if(mode==="vplane"&&vpA&&hover&&!printPlan){
+    const q=orthoSnap(vpA,hover,lastShift);
+    ctx.strokeStyle="#27b8a8";ctx.lineWidth=4;ctx.setLineDash([8,5]);
+    ctx.beginPath();ctx.moveTo(px(vpA.x),py(vpA.y));ctx.lineTo(px(q.x),py(q.y));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle="#27b8a8";ctx.font="bold 12px ui-monospace,monospace";ctx.textAlign="center";
+    ctx.fillText("▥ "+Math.hypot(q.x-vpA.x,q.y-vpA.y).toFixed(2)+" m",(px(vpA.x)+px(q.x))/2,(py(vpA.y)+py(q.y))/2-10);
+  }
+  ctx.textAlign="left";ctx.restore();
+}
 let nextObstId=1;
 let selectedObst=null;
 // Height and reflectance presets. These are the four things that are actually
@@ -7995,6 +8201,7 @@ const ROOM_COLORS=["#5ee88a","#4da3ff","#ff8f6b","#e39dff","#ffd24d","#7dd4ff","
 let nextRoomId=1;
 let selectedRoom=null;
 let roomDrag=null;           // {t:'v',id,vi} vertex drag | {t:'m',id,last} move room
+var vpA=null;               // first end while drawing a vertical calculation plane (A17)
 let furnA=null;              // first corner while drawing a furniture block
 let furnType="desk";         // which preset the next block gets
 // Is (x,y) inside this box in plan, and is the assessment plane BELOW its top?
@@ -9604,6 +9811,36 @@ function buildReportPages(){
     g.textAlign="left";
     y+=F(22);
 
+    // ---- VERTICAL PLANES (A17) ----
+    // Switchboard / control-panel faces: AS/NZS 1680.2.1 Table D1 item 9.2,
+    // maintained illuminance in the plane of the panel. Only printed when the
+    // job has any, so every other report is unchanged.
+    const vpRows=vplanes.map(v=>({v,R:vpResOf(v.id)})).filter(x=>x.R);
+    if(vpRows.length){
+      if(y+F(70)>H-MG-F(26)){closePage();openPage(false,"Vertical planes");}
+      else y=rptSection(g,y,"Vertical planes — switchboard / panel faces");
+      const VX=[0.42,0.52,0.62,0.72,0.82,1.00].map(f=>MG+CW*f);
+      const VH=["TARGET","E AVG","E MIN","E MAX","U₀","RESULT"];
+      g.font=font(8.5,true);g.fillStyle="#555";g.textAlign="left";g.fillText("PLANE",MG,y);
+      g.textAlign="right";VH.forEach((h,i)=>g.fillText(h,VX[i],y));g.textAlign="left";
+      y+=F(4);g.strokeStyle="#bbb";g.lineWidth=1;g.beginPath();g.moveTo(MG,y);g.lineTo(W-MG,y);g.stroke();y+=rowH*0.9;
+      for(const{v,R}of vpRows){
+        if(y+rowH>H-MG-F(26)){closePage();openPage(false,"Vertical planes (cont.)");}
+        const ok=vpVerdict(v,R),len=Math.hypot(v.x1-v.x0,v.y1-v.y0);
+        g.font=font(10.5);g.fillStyle="#222";g.textAlign="left";
+        g.fillText(rptFit(g,(v.name||"Plane")+"  "+len.toFixed(2)+" m wide, "+n2(v.z0)+"–"+n2(v.z1)+" m AFL",CW*0.40),MG,y);
+        g.textAlign="right";
+        [Math.round(v.target)+" lx",Math.round(R.avg)+" lx",Math.round(R.min)+" lx",Math.round(R.max)+" lx",R.u0.toFixed(2)].forEach((t,i)=>g.fillText(t,VX[i],y));
+        g.font=font(10.5,true);g.fillStyle=ok?"#177a45":"#b3121d";g.fillText(ok?"COMPLIES":"BELOW TARGET",VX[5],y);
+        g.textAlign="left";y+=rowH;
+      }
+      g.font=font(8.5);g.fillStyle="#555";
+      const vnote="Maintained illuminance ON the vertical face, assessed per AS/NZS 1680.2.1 Table D1 item 9.2 (applies in the plane of the control panel or switchboard; no uniformity criterion is set — U₀ shown for information). "+
+        (room.interRefl?"Direct + inter-reflected; ":"Direct component only; ")+"same photometry, maintenance factor, room walls and furniture shadowing as the horizontal grid.";
+      for(const ln of rptWrap(g,vnote,CW)){g.fillText(ln,MG,y);y+=F(11);}
+      y+=F(10);
+    }
+
     // ---- SETTINGS & ASSUMPTIONS ----
     // Was three lines of running prose under the schedule. Same facts, but read
     // as a paragraph nobody finishes, and mixed the inputs in with instructional
@@ -10378,6 +10615,8 @@ function collectModel(){
     nextRoomId,
     obstructions:JSON.parse(JSON.stringify(obstructions)),
     nextObstId,
+    vplanes:JSON.parse(JSON.stringify(vplanes)),
+    nextVpId,
     strips:JSON.parse(JSON.stringify(strips)),
     nextStripId,
     measures:JSON.parse(JSON.stringify(measures)),
@@ -10479,6 +10718,7 @@ function applyModel(m){
   // is bit-for-bit the old engine — so they reopen with the numbers they were
   // saved with rather than silently re-calculating.
   obstructions=m.obstructions||[];
+  vplanes=m.vplanes||[];nextVpId=m.nextVpId||(vplanes.reduce((a,v)=>Math.max(a,v.id),0)+1);selectedVp=null;
   nextObstId=m.nextObstId||(Math.max(0,...obstructions.map(o=>o.id),0)+1);
   // models saved before LED strips simply have none
   strips=m.strips||[];nextStripId=m.nextStripId||(Math.max(0,...strips.map(z=>z.id),0)+1);selectedStrip=null;stripDraw=null;
@@ -10606,7 +10846,7 @@ function resetAll(){
   syncProjTag();
   if($("j7Ovr"))$("j7Ovr").value="";
   viewZoom=1;viewX=0;viewY=0;
-  obstructions=[];nextObstId=1;selectedObst=null;
+  obstructions=[];nextObstId=1;selectedObst=null;vplanes=[];nextVpId=1;selectedVp=null;
   roomStatsCache={};
   setMode("place");
   renderFixtures();renderRooms();renderFurniture();

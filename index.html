@@ -598,6 +598,8 @@
       <button class="btn ico" id="keysBtn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onclick="showKeySheet()"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8.5" rx="1.5"/><path d="M4 7h.01M6.5 7h.01M9 7h.01M11.5 7h.01M5 9.8h6"/></svg></button>
     </div>
     <div class="menuwrap" hidden><div class="menu" id="settingsMenu" hidden></div></div>
+    <button class="btn sm" id="installApp" type="button" hidden title="Install the Lux Simulator as a desktop app: its own window, Start menu and desktop icon, works offline"
+      style="width:100%;margin:0 0 8px;border-color:var(--accent);color:var(--accent);font-weight:700">⬇ Install desktop app</button>
     <span class="rolechip" title="AED Project Services"><span class="dot"></span><b>AED</b></span>
   </div>
 </aside>
@@ -7316,6 +7318,18 @@ function showKeySheet(){
     +rows.map(([k,d])=>`<div class="ks-r"><kbd>${k}</kbd><span>${d}</span></div>`).join("")+"</div>";
   o.querySelector(".xbtn").onclick=()=>{o.hidden=true;};
   o.hidden=false;
+}
+// ---------------- DESKTOP APP (PWA) (Gus 30/11/2026) ----------------
+// Only when served from the published site: the manifest, icons and offline
+// worker sit beside index.html there (pwa/ in this repo, copied by
+// publish-lux.mjs). Opened as a local file, the page is unchanged.
+if(/^https?:$/.test(location.protocol)&&!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
+  const ml=document.createElement("link");ml.rel="manifest";ml.href="manifest.webmanifest";document.head.appendChild(ml);
+  if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+  let deferredInstall=null;const ib=$("installApp");
+  window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;if(ib)ib.hidden=false;});
+  window.addEventListener("appinstalled",()=>{deferredInstall=null;if(ib)ib.hidden=true;});
+  if(ib)ib.onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();try{await deferredInstall.userChoice;}catch(_){}deferredInstall=null;ib.hidden=true;};
 }
 // ---------------- STATUS BAR + RIGHT-CLICK MENU (Gus 30/11/2026) ----------------
 // CAD convention: the bar under the plan always says where the cursor is, what

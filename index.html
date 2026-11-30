@@ -257,6 +257,32 @@
   #ctxMenu button .k{margin-left:auto;font:600 10.5px ui-monospace,monospace;color:var(--dim)}
   #ctxMenu button.dng{color:var(--danger)}
   #ctxMenu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+  /* unsaved changes: a dot on Save, as CAD marks the drawing tab */
+  .filegrp .fb-save{position:relative}
+  .filegrp .fb-save.dirty::after{content:'';position:absolute;top:-3px;right:-3px;width:9px;height:9px;border-radius:50%;
+    background:#f0a92a;border:2px solid var(--panel)}
+  #fileToast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);opacity:0;z-index:1200;pointer-events:none;
+    background:var(--panel);border:1px solid var(--ok);color:var(--text);border-radius:9px;padding:8px 14px;font-size:12.5px;
+    box-shadow:0 10px 30px rgba(0,0,0,.4);transition:opacity .2s,transform .2s}
+  #fileToast.on{opacity:1;transform:translate(-50%,0)}
+  /* NEW ROOM TYPE PICKER */
+  #rtAsk{position:fixed;inset:0;z-index:1050;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}
+  #rtAsk[hidden]{display:none}
+  #rtAsk .rt{background:var(--panel);border:1px solid var(--line2);border-top:3px solid var(--accent);border-radius:14px;padding:14px 16px;
+    width:min(520px,94vw);max-height:84vh;display:flex;flex-direction:column;gap:8px;box-shadow:0 24px 60px rgba(0,0,0,.5)}
+  #rtAsk .rt-h{display:flex;align-items:center;justify-content:space-between;font:700 12px ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}
+  #rtAsk .rt-nm{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--dim)}
+  #rtAsk .rt-nm input{flex:1;font-family:inherit}
+  #rtAsk #rtQ{width:100%;font-family:inherit;font-size:13px;padding:7px 9px;border-color:var(--accent)}
+  #rtList{overflow:auto;min-height:160px;max-height:52vh;border:1px solid var(--line);border-radius:9px;padding:4px;background:var(--card)}
+  #rtList .rt-g{padding:7px 8px 3px;font:700 9.5px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+  #rtList .rt-i{display:flex;width:100%;gap:10px;align-items:center;padding:6px 9px;border:0;border-radius:6px;background:none;color:var(--text);
+    font:12.5px inherit;text-align:left;cursor:pointer}
+  #rtList .rt-i span{flex:1;min-width:0}
+  #rtList .rt-i em{font:700 11.5px ui-monospace,monospace;font-style:normal;color:var(--accent);white-space:nowrap}
+  #rtList .rt-i:hover,#rtList .rt-i.on{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+  #rtAsk .rt-f{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--dim)}
+  #rtAsk .rt-f span{flex:1}
   /* SHORTCUT SHEET (?) */
   #keySheet{position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center}
   #keySheet[hidden]{display:none}
@@ -1915,6 +1941,56 @@ function fillPresetSelect(sel,skipNull){
     if((p.grp||0)!==cur){cur=p.grp||0;og=document.createElement("optgroup");og.label=PRESET_GRPS[cur];sel.appendChild(og);}
     const o=document.createElement("option");o.value=i;o.textContent=p.label;og.appendChild(o);
   }
+}
+// Setting a room's type: the standard decides these for the type (Gus
+// 25/11/2026): target lux, the type's own reference plane, open/indoor, and the
+// AS/NZS 1680.4 0.5 m wall zone for an interior.
+function applyRoomType(r,v){
+  r.roomType=v;
+  if(v!==""){r.target=PRESETS[+v].lux;r.open=presetIsOpen(v);
+    delete r.wp;if(!r.open&&$("excl05"))$("excl05").checked=true;roomStatsCache={};}
+}
+// A NEW room asks straight away what it is (Gus 01/12/2026), so its AS/NZS 1680
+// target, plane and uniformity are right from the first calculation. Type to
+// filter, arrows + Enter to pick, Esc / Skip to leave it for later.
+function askRoomType(r){
+  let o=$("rtAsk");
+  if(!o){o=document.createElement("div");o.id="rtAsk";document.body.appendChild(o);}
+  o.innerHTML='<div class="rt"><div class="rt-h"><b>New room — what is it?</b><button class="xbtn" type="button" title="Skip (Esc)">✕</button></div>'+
+    '<label class="rt-nm">Name<input type="text" id="rtName"></label>'+
+    '<input type="text" id="rtQ" placeholder="Type to search — office, corridor, plant, toilet, carpark…" autocomplete="off">'+
+    '<div id="rtList" role="listbox"></div>'+
+    '<div class="rt-f"><span>AS/NZS 1680 target, work plane and uniformity follow the type.</span><button class="btn sm" type="button" id="rtSkip">Skip</button></div></div>';
+  o.hidden=false;
+  const nm=$("rtName"),q=$("rtQ"),list=$("rtList");nm.value=r.name||"";
+  let items=[],cur=0;
+  const close=()=>{o.hidden=true;document.removeEventListener("keydown",key,true);};
+  const done=v=>{const name=nm.value.trim();
+    withUndo(()=>{if(name)r.name=name;if(v!=null)applyRoomType(r,String(v));});close();renderRooms();refresh();};
+  const paint=()=>{
+    const t=q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    list.innerHTML="";items=[];let grp=-1;
+    for(const i of PRESET_ORDER){const p=PRESETS[i];if(p.lux==null)continue;
+      const lab=p.label.toLowerCase()+(/plant room|switchboard|control panel/i.test(p.label)?" transformer substation switchroom switch room hv lv electrical comms kiosk":"")+(/toilet|amenit/i.test(p.label)?" bathroom wc washroom":"")+(/carpark/i.test(p.label)?" car park parking garage basement":"");if(t.length&&!t.every(w=>lab.includes(w)))continue;
+      if((p.grp||0)!==grp){grp=p.grp||0;const h=document.createElement("div");h.className="rt-g";h.textContent=PRESET_GRPS[grp];list.appendChild(h);}
+      const b=document.createElement("button");b.type="button";b.className="rt-i";b.setAttribute("role","option");
+      const m=p.label.match(/^(.*?)\s+—\s+(\d[\d.]*\s*lx)$/);
+      b.innerHTML=m?`<span>${m[1].replace(/</g,"&lt;")}</span><em>${m[2]}</em>`:`<span>${p.label.replace(/</g,"&lt;")}</span>`;
+      b.title=p.ref||"";b.onclick=()=>done(i);list.appendChild(b);items.push(b);}
+    if(!items.length){const d=document.createElement("div");d.className="rt-g";d.textContent="No match — Skip and set it on the room card";list.appendChild(d);}
+    cur=0;mark();
+  };
+  const mark=()=>{items.forEach((b,i)=>b.classList.toggle("on",i===cur));if(items[cur])items[cur].scrollIntoView({block:"nearest"});};
+  const key=e=>{if(o.hidden)return;
+    if(e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();done(null);}
+    else if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();e.stopImmediatePropagation();if(items.length){cur=(cur+(e.key==="ArrowDown"?1:-1)+items.length)%items.length;mark();}}
+    else if(e.key==="Enter"&&document.activeElement!==nm){e.preventDefault();e.stopImmediatePropagation();if(items[cur])items[cur].click();}
+    else if(e.key==="Enter"&&document.activeElement===nm){e.preventDefault();q.focus();}
+    else e.stopPropagation();};
+  document.addEventListener("keydown",key,true);
+  q.oninput=paint;o.querySelector(".xbtn").onclick=()=>done(null);$("rtSkip").onclick=()=>done(null);
+  o.onclick=e=>{if(e.target===o)done(null);};
+  paint();setTimeout(()=>q.focus(),0);
 }
 // True when a room type describes an area with no walls and no roof.
 function presetIsOpen(t){const p=PRESETS[+t];return !!(p&&p.open);}
@@ -6331,6 +6407,7 @@ function restoreState(str){
 }
 function commitUndo(before){
   if(undoBusy)return;
+  if(typeof markDirty==="function")markDirty();
   undoStack.push(before);
   if(undoStack.length>UNDO_MAX)undoStack.shift();
   redoStack.length=0;                       // a new action forks the timeline
@@ -6346,14 +6423,14 @@ function withUndo(fn){
   return out;
 }
 function undo(){
-  if(!undoStack.length)return;
+  if(!undoStack.length)return;markDirty();
   const cur=snapState();
   const prev=undoStack.pop();
   redoStack.push(cur);
   restoreState(prev);
 }
 function redo(){
-  if(!redoStack.length)return;
+  if(!redoStack.length)return;markDirty();
   const cur=snapState();
   const next=redoStack.pop();
   undoStack.push(cur);
@@ -6794,14 +6871,7 @@ function renderRooms(){
     fillPresetSelect(sel,true);
     sel.value=r.roomType===""||r.roomType==null?"":r.roomType;
     sel.onclick=e=>e.stopPropagation();
-    sel.onchange=e=>{
-      r.roomType=e.target.value;
-      if(e.target.value!==""){r.target=PRESETS[+e.target.value].lux;r.open=presetIsOpen(e.target.value);
-        // the standard decides these for the type (Gus 25/11/2026): the type's own
-        // reference plane, and the AS/NZS 1680.4 0.5 m wall zone for an interior
-        delete r.wp;if(!r.open&&$("excl05"))$("excl05").checked=true;roomStatsCache={};}
-      renderRooms();refresh();
-    };
+    sel.onchange=e=>{applyRoomType(r,e.target.value);renderRooms();refresh();};
     const tgt=document.createElement("input");
     tgt.type="number";tgt.value=r.target||defaultTarget();tgt.min=1;tgt.title="Target lux for this room";
     tgt.style.cssText="width:56px;background:var(--bg);border:1px solid var(--line2);color:var(--text);border-radius:4px;padding:3px 5px;font-size:11px";
@@ -7166,6 +7236,7 @@ cv.addEventListener("pointerdown",e=>{
       rooms.push({id,name:"Room "+id,color:ROOM_COLORS[(id-1)%ROOM_COLORS.length],target:defaultTarget(),roomType:"",pts:[{x:x1,y:y1},{x:x2,y:y1},{x:x2,y:y2},{x:x1,y:y2}]});
       selectedRoom=id;
       renderRooms();refresh();
+      {const nr=rooms.find(r=>r.id===id);if(nr)askRoomType(nr);}
       return;
     }
     const sel=rooms.find(r=>r.id===selectedRoom);
@@ -7422,7 +7493,7 @@ const TOOLKEYS={
 };
 const KEY_EXTRA=[["M","Measure"],["R","Turn the selected fitting 45°"],["Esc","Select tool / clear selection"],["Enter","Repeat the last tool"],
   ["Space + drag","Pan"],["Wheel","Zoom"],["Ctrl+Z / Ctrl+Y","Undo / redo"],["Ctrl+C / Ctrl+V","Copy / paste a fitting"],
-  ["Ctrl+A","Select all (Select tool)"],["Delete","Delete the selection"],["Ctrl+click","Turn a fitting 45° (Select tool)"],["F8","Ortho on / off (Shift inverts)"],["F9","Snap on / off (Shift inverts)"],["Right-click","Menu for what is under the cursor; finishes a strip or cut"],["?","This list"]];
+  ["Ctrl+A","Select all (Select tool)"],["Delete","Delete the selection"],["Ctrl+click","Turn a fitting 45° (Select tool)"],["Ctrl+S / Ctrl+Shift+S","Save / Save as"],["Ctrl+O","Open a model"],["F8","Ortho on / off (Shift inverts)"],["F9","Snap on / off (Shift inverts)"],["Right-click","Menu for what is under the cursor; finishes a strip or cut"],["?","This list"]];
 for(const k in TOOLKEYS){const T=TOOLKEYS[k];if(!T.btn||!/^[a-z]$/.test(k))continue;const b=$(T.btn);if(b&&b.title&&!/\(\w\)$/.test(b.title))b.title+=" ("+k.toUpperCase()+")";}
 function showKeySheet(){
   let o=$("keySheet");
@@ -7616,8 +7687,8 @@ window.addEventListener("keydown",e=>{
     if(k==="z"&&!e.shiftKey){e.preventDefault();undo();return;}
     if(k==="y"||(k==="z"&&e.shiftKey)){e.preventDefault();redo();return;}
     // Ctrl+S save / Ctrl+O open, as every desktop and web app does
-    if(k==="s"){e.preventDefault();$("saveModel").click();return;}
-    if(k==="o"){e.preventDefault();$("loadModel").click();return;}
+    if(k==="s"){e.preventDefault();saveModelNow(e.shiftKey);return;}
+    if(k==="o"){e.preventDefault();openModelPick();return;}
   }
   if(e.code==="Space"&&document.activeElement.tagName!=="INPUT"&&document.activeElement.tagName!=="SELECT"){
     if(!spaceDown){spaceDown=true;if(!viewPanStart)cv.style.cursor="grab";}
@@ -10320,9 +10391,7 @@ function exportBaseName(){
 $("exportPdf").onclick=()=>{
   try{
     const blob=buildPdfBlob();
-    const a=document.createElement("a");
-    a.href=URL.createObjectURL(blob);a.download=exportBaseName()+".pdf";a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+    saveBlobAs(blob,exportBaseName()+".pdf","pdf").catch(err=>alert("PDF save failed: "+(err&&err.message?err.message:err)));
   }catch(err){
     alert("PDF export failed: "+(err&&err.message?err.message:err));
   }
@@ -10518,9 +10587,7 @@ function buildDxf(){
 }
 $("exportDxf").onclick=()=>{
   const blob=new Blob([buildDxf()],{type:"application/dxf"});
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);a.download=exportBaseName()+".dxf";a.click();
-  URL.revokeObjectURL(a.href);
+  saveBlobAs(blob,exportBaseName()+".dxf","dxf").catch(err=>alert("DXF save failed: "+(err&&err.message?err.message:err)));
 };
 $("exportCsv").onclick=()=>{
   let csv="No.,Fitting,Watts,Lumens,Beam(deg),CCT(K),Mount(m),X(m),Y(m),Rot(deg)\r\n";
@@ -10586,9 +10653,7 @@ $("exportCsv").onclick=()=>{
   })();
   csv+=`Note,"${methodDisclaimer(room.interRefl,allMeas).replace(/"/g,'""')}"\r\n`;
   const blob=new Blob([csv],{type:"text/csv"});
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);a.download=exportBaseName()+"_setout.csv";a.click();
-  URL.revokeObjectURL(a.href);
+  saveBlobAs(blob,exportBaseName()+"_setout.csv","csv").catch(err=>alert("CSV save failed: "+(err&&err.message?err.message:err)));
 };
 
 // ---------------- save / load model ----------------
@@ -10759,21 +10824,78 @@ function applyModel(m){
     img.src=m.underlay.dataUrl;
   }else{underlay=null;underlayName=null;finish();}
 }
-$("saveModel").onclick=()=>{
+// ---------------- FILES (Gus 01/12/2026) ----------------
+// Save / export go where the job lives, not to Downloads: the browser's file
+// dialog opens in the LAST folder used — one shared memory ("aedlux") for open,
+// save and every export, so after opening or saving a model in a customer
+// folder the PDF, DXF and CSV default to that same folder. Kept by the browser
+// across sessions. Save writes straight back to the model it opened or last
+// saved (CAD convention); Shift+Save or Ctrl+Shift+S is Save As. Browsers
+// without the File System Access API fall back to a plain download.
+const FS_OK=typeof window.showSaveFilePicker==="function";
+const FS_TYPES={
+  model:{description:"Lux Simulator model",accept:{"application/json":[".luxmodel"]}},
+  pdf:{description:"PDF report",accept:{"application/pdf":[".pdf"]}},
+  dxf:{description:"DXF drawing",accept:{"application/dxf":[".dxf"]}},
+  csv:{description:"CSV set-out",accept:{"text/csv":[".csv"]}}};
+let modelHandle=null, modelDirty=false;
+function fileToast(t){let el=$("fileToast");
+  if(!el){el=document.createElement("div");el.id="fileToast";document.body.appendChild(el);}
+  el.textContent=t;el.classList.add("on");clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove("on"),2600);}
+function markDirty(){if(modelDirty)return;modelDirty=true;dirtyUi();}
+function markClean(){modelDirty=false;dirtyUi();}
+function dirtyUi(){const b=$("saveModel");if(b)b.classList.toggle("dirty",modelDirty);
+  document.title=(modelDirty?"• ":"")+document.title.replace(/^• /,"");}
+function downloadBlob(blob,name){const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);}
+async function writeHandle(h,blob){const w=await h.createWritable();await w.write(blob);await w.close();}
+// Save As: returns the file handle, "download" on the fallback, or null if cancelled.
+async function saveBlobAs(blob,name,kind){
+  if(!FS_OK){downloadBlob(blob,name);return "download";}
+  let h;
+  try{h=await window.showSaveFilePicker({id:"aedlux",suggestedName:name,types:[FS_TYPES[kind]],startIn:"documents"});}
+  catch(e){if(e&&e.name==="AbortError")return null;downloadBlob(blob,name);return "download";}
+  await writeHandle(h,blob);fileToast("Saved "+h.name);return h;
+}
+async function saveModelNow(asNew){
   const blob=new Blob([JSON.stringify(collectModel())],{type:"application/json"});
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);
-  a.download=exportBaseName()+".luxmodel";
-  a.click();URL.revokeObjectURL(a.href);
-};
-$("loadModel").onclick=()=>$("modelFile").click();
+  try{
+    if(!asNew&&modelHandle){
+      let p="granted";
+      if(modelHandle.queryPermission)p=await modelHandle.queryPermission({mode:"readwrite"});
+      if(p!=="granted"&&modelHandle.requestPermission)p=await modelHandle.requestPermission({mode:"readwrite"});
+      if(p==="granted"){await writeHandle(modelHandle,blob);markClean();fileToast("Saved "+modelHandle.name);return true;}
+    }
+    const h=await saveBlobAs(blob,exportBaseName()+".luxmodel","model");
+    if(!h)return false;
+    if(h!=="download")modelHandle=h;
+    markClean();return true;
+  }catch(err){alert("Save failed: "+(err&&err.message?err.message:err));return false;}
+}
+$("saveModel").onclick=e=>saveModelNow(!!(e&&e.shiftKey));
+$("saveModel").title="Save (Ctrl+S) — writes back to the model you opened or last saved. Shift+click or Ctrl+Shift+S: Save as…";
+async function openModelPick(){
+  if(!(typeof window.showOpenFilePicker==="function")){$("modelFile").click();return;}
+  if(modelDirty&&(lights.length||rooms.length||strips.length)&&!confirm("This model has unsaved changes. Open another and lose them?"))return;
+  let hs;
+  try{hs=await window.showOpenFilePicker({id:"aedlux",types:[FS_TYPES.model],startIn:"documents"});}
+  catch(e){if(e&&e.name==="AbortError")return;$("modelFile").click();return;}
+  try{const file=await hs[0].getFile();applyModel(JSON.parse(await file.text()));modelHandle=hs[0];markClean();fileToast("Opened "+hs[0].name);}
+  catch(err){alert("Could not read that model file.");}
+}
+$("loadModel").onclick=openModelPick;
 $("modelFile").onchange=e=>{
   const file=e.target.files[0];if(!file)return;
   const r=new FileReader();
-  r.onload=()=>{try{applyModel(JSON.parse(r.result));}catch(err){alert("Could not read that model file.");}};
+  r.onload=()=>{try{applyModel(JSON.parse(r.result));modelHandle=null;markClean();}catch(err){alert("Could not read that model file.");}};
   r.readAsText(file);
   e.target.value="";
 };
+// SAVE BEFORE CLOSE (CAD convention). Browsers show their own fixed wording
+// ("Leave site? Changes you made may not be saved") — custom text is not allowed.
+window.addEventListener("beforeunload",e=>{
+  if(modelDirty&&(lights.length||rooms.length||strips.length||vplanes.length)){e.preventDefault();e.returnValue="";return "";}
+});
 
 // ---------------- inputs trigger recompute ----------------
 ["rLen","rWid","rWp","rMf","target","j7Ovr"].forEach(id=>$(id).addEventListener("input",()=>{
@@ -10813,7 +10935,7 @@ $("gateStart").onclick=()=>{
   syncProjTag();
   setMode("place");
   $("gate").style.display="none";
-  refresh();
+  refresh();modelHandle=null;markClean();
 };
 $("gBy").addEventListener("keydown",e=>{if(e.key==="Enter"&&!$("gateStart").disabled)$("gateStart").click();});
 // start and go straight to the floor plan: the file picker opens on the same click
@@ -10822,7 +10944,7 @@ $("gateStartPdf").onclick=()=>{if($("gateStartPdf").disabled)return;$("gateStart
 // Open a saved model straight from the start screen: applyModel() restores the
 // project details along with everything else and dismisses the gate itself, so
 // there is nothing to retype when picking up an existing job.
-$("gateOpen").onclick=()=>$("modelFile").click();
+$("gateOpen").onclick=()=>openModelPick();
 
 // ---------------- start fresh ----------------
 // One click back to a clean tool. Deliberately confirms first: this throws away

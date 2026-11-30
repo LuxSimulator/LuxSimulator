@@ -188,6 +188,34 @@
   :root[data-theme="light"] .filegrp .fb-pdf{--fc:#c4211b}
   :root[data-theme="light"] .filegrp .fb-dxf{--fc:#a86a00}
   :root[data-theme="light"] .filegrp .fb-csv{--fc:#0f7d70}
+  /* SETUP PANELS - one card per section, grouped rows, title folds it */
+  section[data-tab="setup"]{border:1px solid var(--line2);border-radius:11px;padding:10px 11px 11px;background:var(--card);margin-bottom:10px}
+  section[data-tab="setup"]>.sect-t{cursor:pointer;margin-bottom:8px;user-select:none}
+  section[data-tab="setup"]>.sect-t::after{content:'▾';margin-left:auto;font-size:11px;opacity:.55;transition:transform .15s}
+  section[data-tab="setup"].fold>.sect-t{margin-bottom:0}
+  section[data-tab="setup"].fold>.sect-t::after{transform:rotate(-90deg)}
+  section[data-tab="setup"].fold>:not(.sect-t){display:none!important}
+  .sgrp{display:flex;align-items:baseline;gap:6px;margin:10px 0 4px;font:700 10px ui-monospace,monospace;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--dim)}
+  .sgrp em{font-style:normal;letter-spacing:.04em;text-transform:none;color:var(--ok);font-weight:600}
+  .scard{border:1px solid var(--line);border-radius:8px;padding:2px 9px;background:var(--panel)}
+  .scard>.row{margin:0;padding:6px 0;border-bottom:1px solid var(--line)}
+  .scard>.row:last-child,.scard>.row:has(+ :not(.row)){border-bottom:0}
+  .scard>select{margin:7px 0 2px}
+  .scard>details{padding:4px 0 6px;border-bottom:1px solid var(--line)}
+  section[data-tab="setup"] input.num{text-align:right}
+  section[data-tab="setup"] input[type=checkbox]{width:15px;height:15px;accent-color:var(--accent)}
+  /* SCHEDULE */
+  .sch-tot{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:2px 0 10px}
+  .sch-tot div{border:1px solid var(--line2);border-radius:8px;padding:6px 4px;text-align:center;background:var(--card)}
+  .sch-tot b{display:block;font:700 15px ui-monospace,monospace;color:var(--text)}
+  .sch-tot span{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+  .sch-seg{display:flex;gap:3px;padding:3px;border:1px solid var(--line2);border-radius:9px;background:var(--card);margin-bottom:10px}
+  .sch-seg button{flex:1;border:0;border-radius:6px;padding:5px;background:none;color:var(--dim);font:600 11.5px inherit;cursor:pointer}
+  .sch-seg button.on{background:color-mix(in srgb,var(--accent) 20%,transparent);color:var(--text)}
+  .sch-type .sw{width:9px;height:9px;border-radius:50%;flex:0 0 auto;align-self:center}
+  .sch-cols{display:grid;grid-template-columns:44px 1fr auto;gap:6px;padding:0 7px 2px;font:600 9.5px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+  .sch-room .sch-head b{color:var(--text)}
   /* STATUS BAR */
   #statusBar{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin:4px 0 6px;padding:3px 4px;border:1px solid var(--line2);
     border-radius:9px;background:var(--card);font:500 11px ui-monospace,monospace;color:var(--dim);user-select:none}
@@ -658,10 +686,16 @@
          sets it once. -->
     <section id="setsec-plot" hidden>
       <div class="sect-t">Plot parameters</div>
+      <div class="sgrp">Plot size</div>
+      <div class="scard">
       <div class="row"><span>Length (m)</span><input class="num" type="number" id="rLen" value="8" min="1" max="1000" step="0.1"></div>
       <div class="row"><span>Width (m)</span><input class="num" type="number" id="rWid" value="6" min="1" max="1000" step="0.1"></div>
-      <div class="row"><span>Work plane (m)</span><input class="num" type="number" id="rWp" value="0.7" min="0" max="2" step="0.1"></div>
-      <div class="row"><span>Maint. factor</span><input class="num" type="number" id="rMf" value="0.8" min="0.5" max="1" step="0.05"></div>
+      <div class="row"><span>Avg ceiling ht (m)</span><input class="num" type="number" id="ceilH" value="3.0" min="1.5" max="15" step="0.1"></div>
+      </div>
+      <div class="sgrp">Assessment <em>AS/NZS 1680</em></div>
+      <div class="scard">
+      <div class="row"><span title="Reference plane height. AS/NZS 1680: ~0.7 m desks and activity, 0 m circulation and storage, ~0.85 m benches. A room can override it on its card.">Work plane (m)</span><input class="num" type="number" id="rWp" value="0.7" min="0" max="2" step="0.1"></div>
+      <div class="row"><span title="Every target in AS/NZS 1680 is a MAINTAINED figure: MF = LLMF × LSF × LMF × RSMF (1680.4 Eq 4.2).">Maint. factor</span><input class="num" type="number" id="rMf" value="0.8" min="0.5" max="1" step="0.05"></div>
       <details id="mfDetails" style="margin:2px 0 6px">
         <summary style="font-size:10.5px;opacity:.75;cursor:pointer">Build it up per AS/NZS 1680.4</summary>
         <div class="row"><span>LLMF lamp lumen</span><input class="num" type="number" id="mfLLMF" value="0.95" min="0.1" max="1" step="0.01"></div>
@@ -675,12 +709,16 @@
       <div class="note">AS/NZS 1680.4 defines the maintained-illuminance reference surface as the working plane EXCLUDING a 0.5 m perimeter strip. AGi32 reports over whatever polygon it was given, so leave this off when cross-checking a designer's figures and on when quoting against the standard.</div>
       <div class="row"><span>Assessment grid (m)</span><input class="num" type="number" id="gridSpacing" value="1.0" min="0.1" max="5" step="0.1"></div>
       <div class="note">Compliance figures (avg / min / U₀) are quoted on a cell-centred grid at this spacing — the convention AGi32/DIALux report on. The heat map still uses the finer calculation grid. Match a reference report's spacing when cross-checking.</div>
+      </div>
+      <div class="sgrp">Room surfaces</div>
+      <div class="scard">
       <div class="row"><span>Ceiling ρ</span><input class="num" type="number" id="rhoC" value="0.7" min="0" max="0.95" step="0.05"></div>
       <div class="row"><span>Wall ρ</span><input class="num" type="number" id="rhoW" value="0.5" min="0" max="0.95" step="0.05"></div>
       <div class="row"><span>Floor ρ</span><input class="num" type="number" id="rhoF" value="0.2" min="0" max="0.95" step="0.05"></div>
-      <div class="row"><span>Avg ceiling ht (m)</span><input class="num" type="number" id="ceilH" value="3.0" min="1.5" max="15" step="0.1"></div>
       <div class="row"><span>Inter-reflection</span><input type="checkbox" id="interRefl" checked></div>
       <div class="note">Inter-reflected (bounced) light per the average-reflectance flux method — lifts corners and uniformity toward a radiosity result. Reflectances default to the common 0.7/0.5/0.2. Turn off for a purely direct, conservative check.</div>
+      </div>
+      <button class="btn sm" id="stdDefaults" type="button" style="width:100%;margin-top:8px" title="Work plane 0.7 m, MF built up per AS/NZS 1680.4 Eq 4.2 from the factors above, 0.5 m perimeter excluded (Cl 1.3.11), reflectances 0.7 / 0.5 / 0.2, inter-reflection on. Undo (Ctrl+Z) puts the previous values back.">↺ Reset to AS/NZS 1680 defaults</button>
     </section>
     <section id="setsec-layout" hidden>
       <div class="sect-t">Auto layout</div>
@@ -738,14 +776,20 @@
     </section>
 <section id="setsec-project" hidden>
       <div class="sect-t">Project details</div>
+      <div class="sgrp">On the report</div>
+      <div class="scard">
       <div class="row"><span>Project *</span><input type="text" id="pName" style="width:150px" placeholder="Project name"></div>
       <div class="row"><span>Area / plot *</span><input type="text" id="pArea" style="width:150px" placeholder="e.g. L2 Foyer"></div>
       <div class="row"><span>Prepared by *</span><input type="text" id="pBy" style="width:150px" placeholder="Name"></div>
-      <select id="preset"></select>
-      <div class="row"><span>Default target</span><input class="num" type="number" id="target" value="160" min="1"></div>
+      </div>
+      <div class="sgrp">Targets <em>AS/NZS 1680.2 · NCC J7</em></div>
+      <div class="scard">
+      <select id="preset" title="Space type for newly drawn rooms — sets the default target lux"></select>
+      <div class="row"><span>Default target (lx)</span><input class="num" type="number" id="target" value="160" min="1"></div>
       <div class="note" style="margin-top:4px">Default target applied to newly drawn rooms. Set each room's own target in the Rooms panel.</div>
-      <div class="row"><span title="NCC 2022 J7D3: each room's allowance is set automatically from its room type (Table J7D3a). Leave blank. Enter a figure only to override every room with one value.">J7 allowance override (W/m²)</span><input class="num" type="number" id="j7Ovr" placeholder="auto" min="0" step="0.5"></div>
+      <div class="row"><span title="NCC 2022 J7D3: each room's allowance is set automatically from its room type (Table J7D3a). Leave blank. Enter a figure only to override every room with one value.">J7 override (W/m²)</span><input class="num" type="number" id="j7Ovr" placeholder="auto" min="0" step="0.5"></div>
       <div class="note">Lux presets are indicative only — verify against AS/NZS 1680.2 / project spec. The NCC J7 power density allowance is set automatically per room from its type (NCC 2022 Table J7D3a); the override box is for a project-specific figure only.</div>
+      </div>
       <div class="verdict" id="verdict"></div>
     </section>
     <section id="setsec-find" hidden>
@@ -1975,11 +2019,45 @@ applySettingsPanels(settingsShown());
 // stand apart. Click a line to select exactly those fittings on the plan,
 // a heading to select the whole type (Gus 25/11/2026).
 function schedRoomOf(x,y){const r=roomContaining({x,y});return r?r.name||"Room":"Outside rooms";}
+var schedView="type";
 function renderSchedule(){
   const host=$("schedList");if(!host)return;
   host.innerHTML="";
   const esc=v=>String(v).replace(/</g,"&lt;");
   const pick=ids=>{if(mode!=="select")setMode("select");selClear();for(const id of ids)selSet.L.add(id);selSync();selFitKey="";draw();renderSelExtras&&renderSelExtras();};
+  // totals strip + By type / By room switch (Gus 30/11/2026)
+  {const pl=lights.filter(l=>{const f=fixtures.find(x=>x.id===l.fixtureId);return f&&!isStrip(f);});
+    const W=pl.reduce((a,l)=>a+(+(fixtures.find(x=>x.id===l.fixtureId)||{}).watts||0),0)
+      +strips.reduce((a,s)=>a+stripLen(s)*(+(fixtures.find(x=>x.id===s.fixtureId)||{}).watts||0),0);
+    const nT=new Set(pl.map(l=>l.fixtureId).concat(strips.map(s=>s.fixtureId))).size;
+    const tot=document.createElement("div");tot.className="sch-tot";
+    tot.innerHTML=`<div><b>${pl.length}</b><span>Fittings</span></div><div><b>${nT}</b><span>Types</span></div><div><b>${n2(strips.reduce((a,s)=>a+stripLen(s),0))}</b><span>Strip m</span></div><div><b>${Math.round(W)}</b><span>Watts</span></div>`;
+    host.appendChild(tot);
+    const seg=document.createElement("div");seg.className="sch-seg";
+    for(const [k,t] of [["type","By type"],["room","By room"]]){const b=document.createElement("button");b.type="button";b.textContent=t;
+      b.className=schedView===k?"on":"";b.onclick=()=>{schedView=k;renderSchedule();};seg.appendChild(b);}
+    host.appendChild(seg);
+    if(schedView==="room"&&pl.length){
+      const byR=new Map();
+      for(const l of pl){const rm=schedRoomOf(l.x,l.y);if(!byR.has(rm))byR.set(rm,new Map());const m=byR.get(rm);
+        if(!m.has(l.fixtureId))m.set(l.fixtureId,[]);m.get(l.fixtureId).push(l);}
+      for(const rm of [...byR.keys()].sort((a,b)=>a==="Outside rooms"?1:b==="Outside rooms"?-1:a.localeCompare(b))){
+        const m=byR.get(rm),all=[...m.values()].flat(),w=all.reduce((a,l)=>a+(+(fixtures.find(x=>x.id===l.fixtureId)||{}).watts||0),0);
+        const card=document.createElement("div");card.className="sch-type sch-room";
+        const r=rooms.find(z=>(z.name||"Room")===rm);if(r&&r.color)card.style.borderLeftColor=r.color;
+        const h=document.createElement("button");h.type="button";h.className="sch-head";
+        h.innerHTML=`<b>${esc(rm)}</b><span>${r?n2(roomTarget(r))+" lx target":""}</span><em>${all.length} · ${n2(w)} W</em>`;
+        h.title="Select all "+all.length+" fittings in "+rm;h.onclick=()=>pick(all.map(l=>l.id));card.appendChild(h);
+        for(const [fid,ls] of m){const f=fixtures.find(x=>x.id===fid);
+          const row=document.createElement("button");row.type="button";row.className="sch-row";
+          const mhs=[...new Set(ls.map(l=>n2(mhOf(l,f))))].join(" / ");
+          row.innerHTML=`<span class="q">${ls.length}×</span><span class="rm"><i class="sw" style="display:inline-block;margin-right:6px;background:${f.color||"var(--accent)"}"></i>${esc(f.code||f.name||"")}</span><span class="st">${mhs} m · ${n2(ls.length*(+f.watts||0))} W</span>`;
+          row.title="Select these "+ls.length+" on the plan";row.onclick=()=>pick(ls.map(l=>l.id));card.appendChild(row);}
+        host.appendChild(card);
+      }
+      return;
+    }
+  }
   let any=false;
   for(const f of fixtures){
     if(isStrip(f))continue;
@@ -1995,7 +2073,7 @@ function renderSchedule(){
     const rooms=new Set(g.map(x=>x.room)).size;
     const card=document.createElement("div");card.className="sch-type";
     const h=document.createElement("button");h.type="button";h.className="sch-head";
-    h.innerHTML=`<b>${esc(f.code||"")}</b><span>${esc(String(f.name||"").replace(/^\S+\s*/,""))}</span><em>${ls.length} · ${n2(ls.length*(+f.watts||0))} W</em>`;
+    h.innerHTML=`<i class="sw" style="background:${f.color||"var(--accent)"}"></i><b>${esc(f.code||"")}</b><span>${esc(String(f.name||"").replace(/^\S+\s*/,""))}</span><em>${ls.length} ·${n2(ls.length*(+f.watts||0))} W</em>`;
     h.title="Select all "+ls.length+" "+(f.code||"")+" on the plan ("+g.length+" setting"+(g.length>1?"s":"")+" across "+rooms+" room"+(rooms>1?"s":"")+")";
     h.onclick=()=>pick(ls.map(l=>l.id));
     card.appendChild(h);
@@ -2056,7 +2134,7 @@ const railAside=document.querySelector(".body>aside");
   const ph=(tab,title,text)=>{const s2=document.createElement("section");s2.className="tab-empty";s2.dataset.tab=tab;
     s2.innerHTML='<div class="sect-t"></div><div></div>';s2.firstChild.textContent=title;s2.lastChild.textContent=text;
     railAside.appendChild(s2);};
-  {const s3=document.createElement("section");s3.id="schedSec";s3.dataset.tab="sched";s3.innerHTML='<div class="sect-t">Fitting schedule — by room and setting</div><div class="note" style="margin-bottom:8px">Every fitting type, split by room, mounting height and aim. Click a line to select those fittings on the plan; click a heading for the whole type. * = own height.</div><div id="schedList"></div>';railAside.appendChild(s3);}
+  {const s3=document.createElement("section");s3.id="schedSec";s3.dataset.tab="sched";s3.innerHTML='<div class="sect-t">Fitting schedule</div><div class="note" style="margin-bottom:8px">By type: every fitting type, split by room, mounting height and aim. By room: what is in each room. Click a line to select those fittings on the plan; click a heading for the whole group. * = own height.</div><div id="schedList"></div>';railAside.appendChild(s3);}
   ph("strip","LED strips","No LED strip type yet. Add one from the Fittings catalogue (EL / L codes), then draw runs on the plan: click points, Shift for 90°, double-click or Enter to finish.");
   ph("furn","Furniture","Pick the Furniture tool on the plan toolbar, then click two corners to draw a desk, screen or rack. Height decides what it shadows.");
   const nav=$("railNav");
@@ -7758,6 +7836,23 @@ if($("mfApply"))$("mfApply").onclick=()=>{
 };
 if($("excl05"))$("excl05").addEventListener("change",()=>{roomStatsCache={};refresh();});
 renderMF();
+// One click back to the AS/NZS 1680 basis (Gus 30/11/2026). Undoable, and the
+// MF is BUILT from the four factors on screen, never a lumped 0.8.
+if($("stdDefaults"))$("stdDefaults").onclick=()=>withUndo(()=>{
+  $("mfLLMF").value="0.95";$("mfLSF").value="1.00";$("mfLMF").value="0.90";$("mfRSMF").value="0.96";
+  $("rWp").value="0.7";$("excl05").checked=true;$("rhoC").value="0.7";$("rhoW").value="0.5";$("rhoF").value="0.2";$("interRefl").checked=true;
+  $("mfApply").click();roomStatsCache={};refresh();
+});
+// Setup cards fold on their title; remembered per browser.
+(function(){
+  let F={};try{F=JSON.parse(localStorage.getItem("luxFold")||"{}")||{};}catch(e){}
+  for(const s of document.querySelectorAll('section[id^="setsec-"]')){
+    const t=s.querySelector(":scope>.sect-t");if(!t)continue;
+    if(F[s.id])s.classList.add("fold");
+    t.addEventListener("click",e=>{if(e.target.closest(".sinfo"))return;s.classList.toggle("fold");F[s.id]=s.classList.contains("fold");
+      try{localStorage.setItem("luxFold",JSON.stringify(F));}catch(_){}});
+  }
+})();
 $("undoBtn").onclick=()=>undo();
 $("redoBtn").onclick=()=>redo();
 $("calibrateBtn").onclick=()=>setMode(mode==="calibrate"?"place":"calibrate");
@@ -7772,7 +7867,7 @@ $("scalePill").onclick=e=>{
 // LESS TEXT (Gus 26/11/2026): the fixed explanatory notes in the side panels
 // become an ⓘ on the section title (hover to read); state messages with an id
 // (e.g. "No rooms yet") stay as they are.
-for(const n of document.querySelectorAll("aside section > .note:not([id])")){
+for(const n of document.querySelectorAll("aside section > .note:not([id]), aside section .scard > .note:not([id])")){
   const t=n.closest("section").querySelector(".sect-t");if(!t||n.hidden)continue;
   let i=t.querySelector(".sinfo");
   if(!i){i=document.createElement("span");i.className="sinfo";i.textContent="ⓘ";i.title="";t.appendChild(i);}

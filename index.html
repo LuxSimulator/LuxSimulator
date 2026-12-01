@@ -1634,11 +1634,14 @@ function mhOf(lt,f){
 function mhRangeTxt(f){
   if(isStrip(f)){const hs=strips.filter(z=>z.fixtureId===f.id).map(z=>+z.mh||0);if(!hs.length)return "";
     const a=Math.min(...hs),b=Math.max(...hs);return a===b?String(+a.toFixed(2)):(+a.toFixed(2))+"–"+(+b.toFixed(2));}
-  const hs=lights.filter(l=>l.fixtureId===f.id).map(l=>mhOf(l,f));
+  // at a ramp: the height ABOVE THE RAMP SURFACE (what was set), marked ⟋
+  let onR=false;
+  const hs=lights.filter(l=>l.fixtureId===f.id).map(l=>{const h=mhOf(l,f);
+    if(ramps.length&&rampAbs(l,f)){const zs=rampSurfAt(l.x,l.y);if(zs!=null){onR=true;return +(h-zs).toFixed(2);}}return +h.toFixed(2);});
   if(!hs.length)return f.mountH||"";
-  const a=Math.min(...hs),b=Math.max(...hs);
-  if(a===b&&a===(+f.mountH||2.7))return f.mountH||"";
-  return a===b?String(+a.toFixed(2)):(+a.toFixed(2))+"–"+(+b.toFixed(2));
+  const a=Math.min(...hs),b=Math.max(...hs),mk=onR?" ⟋":"";
+  if(a===b&&a===(+f.mountH||2.7))return (f.mountH||"")+mk;
+  return (a===b?String(+a.toFixed(2)):(+a.toFixed(2))+"–"+(+b.toFixed(2)))+mk;
 }
 let nextLightId=1;
 let hover=null;
@@ -10666,23 +10669,26 @@ function buildReportPages(){
       g.textAlign="right";["TARGET","E AVG","E MIN","E MAX","U₀","RESULT"].forEach((h,i)=>g.fillText(h,VX[i],y));g.textAlign="left";
       y+=F(4);g.strokeStyle="#bbb";g.lineWidth=1;g.beginPath();g.moveTo(MG,y);g.lineTo(W-MG,y);g.stroke();y+=rowH*0.9;
       for(const{v,R}of rpRows){
-        if(y+rowH>H-MG-F(26)){closePage();openPage(false,"Ramps / travelators (cont.)");}
+        if(y+rowH*1.9>H-MG-F(26)){closePage();openPage(false,"Ramps / travelators (cont.)");}
         const ok=rampVerdict(v,R);
         g.font=font(10.5);g.fillStyle="#222";g.textAlign="left";
-        g.fillText(rptFit(g,(v.name||"Ramp")+"  "+n2(v.zb)+"→"+n2(v.zt)+" m, "+R.Ls.toFixed(1)+" m @ "+R.deg.toFixed(1)+"°, "+n2(v.w)+" m wide",CW*0.40),MG,y);
+        g.fillText(rptFit(g,(v.name||"Ramp")+"  "+rampKindOf(v).label.split(" ")[0],CW*0.30),MG,y);
         g.textAlign="right";
         [Math.round(v.target)+" lx",Math.round(R.avg)+" lx",Math.round(R.min)+" lx",Math.round(R.max)+" lx",R.u0.toFixed(2)].forEach((t,i)=>g.fillText(t,VX[i],y));
         g.font=font(10.5,true);g.fillStyle=ok?"#177a45":"#b3121d";g.fillText(ok?"COMPLIES":"BELOW TARGET",VX[5],y);
-        g.textAlign="left";y+=rowH;
+        g.textAlign="left";y+=rowH*0.8;
+        // one compact line of geometry + physics under each ramp
+        const K=rampKindOf(v),m=K.mats.find(q=>q[0]===v.mat),wl=(v.sides||K.sides)==="walls";
+        g.font=font(8.5);g.fillStyle="#555";
+        g.fillText(rptFit(g,n2(v.zb)+"→"+n2(v.zt)+" m · "+R.Ls.toFixed(1)+" m @ "+R.deg.toFixed(1)+"° · "+n2(v.w)+" m wide · ceiling "+n2(v.hb)+"→"+n2(v.ht)+" m · "+
+          (m?m[1].split(/[,/]/)[0].toLowerCase():"surface")+" ρ "+rampRhoOf(v).toFixed(2)+", soffit ρ "+(+(v.rhoC!=null?v.rhoC:K.rhoC)).toFixed(2)+(wl?", walls ρ "+(+(v.rhoW!=null?v.rhoW:K.rhoW)).toFixed(2):", open")+
+          (room.interRefl?" · direct "+Math.round(R.dAvg)+" + refl. "+Math.round(R.Eind)+" lx":""),CW),MG,y);
+        y+=rowH;
       }
       g.font=font(8.5);g.fillStyle="#555";
-      const rnote="Maintained illuminance ON the sloping surface (normal tilted by the slope), at the true level of every point. "+
-        rpRows.map(x=>{const v=x.v,K=rampKindOf(v),m=K.mats.find(q=>q[0]===v.mat),wl=(v.sides||K.sides)==="walls";
-          return (v.name||"Ramp")+": "+K.label.toLowerCase()+", "+(m?m[1].toLowerCase():"surface")+" ρ "+rampRhoOf(v).toFixed(2)+", soffit ρ "+(+(v.rhoC!=null?v.rhoC:K.rhoC)).toFixed(2)+
-            (wl?", side walls ρ "+(+(v.rhoW!=null?v.rhoW:K.rhoW)).toFixed(2):", open sides")+"; ceiling "+n2(v.hb)+" m above at the bottom, "+n2(v.ht)+" m at the top"+
-            (room.interRefl?" (direct "+Math.round(x.R.dAvg)+" + inter-reflected "+Math.round(x.R.Eind)+" lx avg)":"")+". Target: "+K.ref;}).join(". ")+
-        ". Fittings over a ramp hang from its sloping ceiling; fittings in adjoining rooms count from their room's floor level. "+
-        (room.interRefl?"Inter-reflection: walkway, soffit and sides solved as their own cavity (patch radiosity; open sides and the lobby ends let light out) — checked against a Radiance ray trace: direct on a slope within 0.1%, walled ramp total within 0.3% avg.":"Direct component only.");
+      const refs=[...new Set(rpRows.map(x=>rampKindOf(x.v).ref))].join("; ");
+      const rnote="Lux on the sloping surface at its true level; heights at a ramp (⟋ in the schedule) are measured from its surface. "+
+        (room.interRefl?"Includes inter-reflection (ramp solved as its own cavity; open sides/ends lose light). ":"Direct light only. ")+"Compliance on Eavg. Target: "+refs+".";
       for(const ln of rptWrap(g,rnote,CW)){g.fillText(ln,MG,y);y+=F(11);}
       y+=F(10);
     }

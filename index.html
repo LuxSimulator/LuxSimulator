@@ -904,6 +904,7 @@
       <button class="btn sm" id="defRoomBtn" title="Rooms — draw and edit rooms">🏠 Rooms</button>
       <button class="btn sm" id="cutWallBtn" title="Cut wall — draw a line along a wall (or across a room to split it) and press Enter">✂ Cut wall</button>
       <button class="btn sm" id="furnBtn" title="Furniture — desks, screens, racking, columns: they block light and bounce it">🪑 Furniture</button>
+      <button class="btn sm" id="rampBtn" title="Ramp / travelator — a sloping walkway between two floor levels: click the bottom end, then the top end; lux is calculated on the sloping surface">⟋ Ramp</button>
       <button class="btn sm" id="vplaneBtn" title="Vertical plane — illuminance ON a switchboard / control-panel face (AS/NZS 1680.2.1 item 9.2): click two points along the face">▥ Vertical plane</button>
       <button class="btn sm" id="detectBtn" title="Find fittings on the drawing">🔎 Find fittings</button>
       <button class="btn sm" id="rerunDetect" style="display:none" title="Re-run find fittings">↻ Re-run</button>
@@ -1613,7 +1614,13 @@ let selected=null;
 // unit of that type uses; one light may carry its own lt.mh (m above floor) where
 // that unit is actually mounted differently (2 of 10 W1s on a lower soffit). No
 // lt.mh = the type height, so every model saved before this reads exactly as it did.
-function mhOf(lt,f){return(lt&&lt.mh!=null&&isFinite(+lt.mh)&&+lt.mh>0)?+lt.mh:(+(f&&f.mountH)||2.7);}
+function mhOf(lt,f){
+  if(lt&&lt.mh!=null&&isFinite(+lt.mh)&&+lt.mh>0)return +lt.mh;
+  // A18: a fitting over a ramp/travelator sits on the ramp's sloping ceiling,
+  // height measured from the datum (the bottom floor). No ramps = unchanged.
+  if(lt&&typeof ramps!=="undefined"&&ramps.length){const z=rampCeilAt(lt.x,lt.y);if(z!=null)return z;}
+  return +(f&&f.mountH)||2.7;
+}
 // schedule text for a type: its height, or the range when units differ
 function mhRangeTxt(f){
   if(isStrip(f)){const hs=strips.filter(z=>z.fixtureId===f.id).map(z=>+z.mh||0);if(!hs.length)return "";
@@ -1658,7 +1665,7 @@ let mode="place";        // place | calibrate | pan | defroom | measure
 // Calibrate, Set plot area and Find fittings all drop back to "place" when they
 // finish, and those are exactly the ones you run several times in a row.
 let lastCmd=null;
-const REPEATABLE=["calibrate","plotarea","rooms","measure","movegrid","detect","pan","vplane"];
+const REPEATABLE=["calibrate","plotarea","rooms","measure","movegrid","detect","pan","vplane","ramp"];
 let calA=null;           // first calibration point (room m)
 let roomA=null;          // first room-definition corner (room m)
 let panStart=null;
@@ -3612,6 +3619,65 @@ function compute(){
         nX,nY,len});
     }
   }
+  // ---- A18 RAMPS / TRAVELATORS (Gus 02/12/2026) ----------------------------
+  // The walking surface is a sloping plane from the bottom floor level (zb) to
+  // the top (zt); illuminance is calculated ON that surface, normal tilted back
+  // by the slope:  E = I(theta_L,phi) * cos(theta_i) / d^2,  theta_i against
+  // the inclined normal. Heights are absolute from the datum (bottom floor = 0
+  // unless set): a fitting over the ramp hangs from the ramp's own sloping
+  // ceiling (mhOf), a fitting in a room adds that room's floor level (r.level),
+  // so an upper-lobby fitting lights the top of the ramp from where it really is.
+  // Rooms with walls only contribute if they touch the ramp (the lobbies at
+  // its ends). Same photometry, aim, cutoff, furniture shadows and MF as the
+  // grid. DIRECT ONLY — no inter-reflected term is added, so the figure is
+  // conservative (a void has little to bounce off; stated on the report).
+  const rampRes=[];
+  if(typeof ramps!=="undefined"&&ramps.length){
+    const lvl=ri=>ri>=0&&rooms[ri]?(+rooms[ri].level||0):0;
+    for(const rp of ramps){
+      const G=rampGeom(rp);if(!G)continue;
+      const sp=Math.max(0.1,+rp.step||0.25), w=Math.max(0.3,+rp.w||1.6);
+      const cols=Math.max(2,Math.min(160,Math.round(G.L/sp))), rows=Math.max(1,Math.min(24,Math.round(w/sp)));
+      const Ls=Math.hypot(G.L,G.dz), sA=G.dz/Ls, cA=G.L/Ls;
+      const nX=-sA*G.ux, nY=-sA*G.uy, nZ=cA;             // unit normal of the walking surface
+      const touch=new Set();
+      if(rooms.length){const ends=rampCorners(rp).concat([{x:G.ax,y:G.ay},{x:G.bx,y:G.by}]);
+        rooms.forEach((r,ri)=>{if(ends.some(p=>pip(p,r.pts)||distToPoly(p,r.pts)<0.6))touch.add(ri);});}
+      const S=[];
+      for(const s of srcs){
+        const ri=s.room!=null?s.room:(rooms.length?wallRoomIndex(s.probe||s,0.45):-1);
+        if(walls&&ri>=0&&!touch.has(ri))continue;
+        S.push({s,Z:s.mh+(rampCeilAt(s.x,s.y)!=null?0:lvl(ri))});
+      }
+      const E=new Float32Array(cols*rows);
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        const t=(c+0.5)/cols, so=((r+0.5)/rows-0.5)*w;
+        const px=G.ax+G.ux*G.L*t+G.pX*so, py=G.ay+G.uy*G.L*t+G.pY*so, z=rp.zb+G.dz*t+0.005;
+        let e=0;
+        for(const{s,Z}of S){
+          const dx=px-s.x, dy=py-s.y, dz=z-Z, d2=dx*dx+dy*dy+dz*dz;
+          if(d2<1e-6)continue;
+          const dd=Math.sqrt(d2), ci=-(dx*nX+dy*nY+dz*nZ)/dd;   // incidence on the sloping surface
+          if(ci<=0)continue;
+          let cosL=-dz/dd, phi=0;
+          if(s.aim){const a=s.aim, x1=a.ca*dx+a.sa*dy, y1=-a.sa*dx+a.ca*dy, x2=a.ct*x1+a.st*dz, z2=-a.st*x1+a.ct*dz;
+            cosL=Math.max(-1,Math.min(1,-z2/dd));phi=Math.atan2(y1,x2)*180/Math.PI;}
+          if(s.cutC!=null&&cosL<s.cutC)continue;
+          if(OBS){let b=false;for(let q=0;q<OBS.length;q++)if(raySpans(OBS[q],s.x,s.y,Z,px,py,z)){b=true;break;}if(b)continue;}
+          if(s.ies){
+            const th=Math.acos(Math.max(-1,Math.min(1,cosL)))*180/Math.PI;
+            if(!s.aim)phi=Math.atan2(dy,dx)*180/Math.PI-s.rotDeg;
+            if(s.cOff)phi+=s.cOff;
+            e+=IES.candelaAt(s.ies,th,phi)*s.iesScale*ci/d2;
+          }else if(cosL>0)e+=s.I0*Math.pow(cosL,s.m)*ci/d2;
+        }
+        E[r*cols+c]=e*room.mf;
+      }
+      let sum=0,mn=Infinity,mxv=0;for(const v of E){sum+=v;if(v<mn)mn=v;if(v>mxv)mxv=v;}
+      const av=sum/E.length;
+      rampRes.push({id:rp.id,cols,rows,E,avg:av,min:mn,max:mxv,u0:av>0?mn/av:0,L:G.L,Ls,deg:Math.atan2(G.dz,G.L)*180/Math.PI,nSrc:S.length});
+    }
+  }
   const idxToPos=i=>({x:((i%nx)+0.5)/nx*L, y:(Math.floor(i/nx)+0.5)/ny*W});
   roomStatsCache={};
   // The render on report page 4 needs illuminance on surfaces that are not the
@@ -3622,7 +3688,7 @@ function compute(){
     mf:room.mf, ambient:ambientN?ambientSum/ambientN:0,
     uniformity:avg>0?min/avg:0,
     minPos:grid.length?idxToPos(minI):null,
-    maxPos:grid.length?idxToPos(maxI):null, vp:vpRes};
+    maxPos:grid.length?idxToPos(maxI):null, vp:vpRes, ramp:rampRes};
 }
 // Direct illuminance on a patch at (px,py,pz) with unit normal (nx,ny,nz),
 // pz measured ABOVE THE WORK PLANE like the sources' own h. This is the same
@@ -5121,6 +5187,7 @@ function draw(){
   // mounted close to the work plane can read thousands of lux and would otherwise
   // crush every real room to near-black. Anything above simply reads full-scale.
   else{denom=Math.max((result.pHigh||max)*1.05,1);}
+  _heatDenom=denom;   // ramps (A18) colour their own surface on the same scale
 
   // plot region (canvas area inside rulers)
   ctx.save();
@@ -5745,6 +5812,7 @@ function draw(){
     ctx.textAlign="left";
   }
 
+  drawRamps();
   drawVplanes();
   // room creation / plot area rectangle preview
   if((mode==="rooms"||mode==="plotarea")&&roomA&&hover&&!printPlan){
@@ -6149,7 +6217,7 @@ function setMode(m){
   if(m!=="place"&&selectedStrip!=null){selectedStrip=null;renderStrips();}
   if(m!=="select"){selClear();selBox=null;selMove=null;}
   if(m!=="cutwall")cutPts=[];
-  mode=m;document.body.dataset.mode=m;if(typeof setTab==="function"){if(m==="rooms"||m==="cutwall"||m==="vplane")setTab("rooms");else if(m==="furn")setTab("furn");}calA=null;roomA=null;measA=null;selectedMeas=null;gridDrag=null;detA=null;roomDrag=null;if(m!=="rooms")selectedRoom=null;
+  mode=m;document.body.dataset.mode=m;if(typeof setTab==="function"){if(m==="rooms"||m==="cutwall"||m==="vplane"||m==="ramp")setTab("rooms");else if(m==="furn")setTab("furn");}calA=null;roomA=null;measA=null;selectedMeas=null;gridDrag=null;detA=null;roomDrag=null;if(m!=="rooms")selectedRoom=null;
   furnA=null;if(m!=="furn")selectedObst=null;
   $("calibrateBtn").classList.toggle("active",m==="calibrate");
   $("panBtn").classList.toggle("active",m==="pan");
@@ -6158,6 +6226,7 @@ function setMode(m){
   $("cutWallBtn").classList.toggle("active",m==="cutwall");
   $("furnBtn").classList.toggle("active",m==="furn");
   $("vplaneBtn").classList.toggle("active",m==="vplane");vpA=null;
+  $("rampBtn").classList.toggle("active",m==="ramp");rampA=null;
   $("measureBtn").classList.toggle("active",m==="measure");
   $("moveGridBtn").classList.toggle("active",m==="movegrid");
   $("detectBtn").classList.toggle("active",m==="detect");
@@ -6166,6 +6235,7 @@ function setMode(m){
   if(m==="calibrate"){b.style.display="block";b.textContent="Calibrate: click TWO points on the drawing that are a known distance apart (e.g. ends of a dimensioned wall). Hold Shift to lock the line horizontal/vertical. Then enter the real distance.";cv.style.cursor="crosshair";}
   else if(m==="pan"){b.style.display="block";b.textContent="Move drawing: drag to position the underlay against the room grid. Click ✋ again when done.";cv.style.cursor="grab";}
   else if(m==="rooms"){b.style.display="block";b.textContent="Rooms: click two corners on EMPTY space to create a room. Click inside a room to select + drag to move it. Click a corner to PICK IT UP, move, click again to DROP — click on an edge to add a new corner (L-shapes). Room boundaries act as walls: light does not cross them. Del removes the selected room. Esc exits.";cv.style.cursor="crosshair";}
+  else if(m==="ramp"){b.style.display="block";b.textContent="Ramp / travelator: click the BOTTOM end of the walkway (centre), then the TOP end. Set levels, ceiling heights and width in the Rooms panel. Shift locks the direction. Click a ramp to select it, Del to remove. Esc exits.";cv.style.cursor="crosshair";}
   else if(m==="vplane"){b.style.display="block";b.textContent="Vertical plane (AS/NZS 1680.2.1 item 9.2 — illuminance in the plane of a switchboard or control panel): click the two ends of the board FACE. It faces into the room; flip it in the Rooms panel. Heights, target and grid are set there too. Click a plane to select it, Del removes it. Esc exits.";cv.style.cursor="crosshair";}
   else if(m==="furn"){b.style.display="block";b.textContent="Furniture: click two opposite corners to draw a desk, screen or rack. Pick the type first — the height is what decides whether it shadows anything. Click one to select it, Del to remove. Esc exits.";cv.style.cursor="crosshair";}
   else if(m==="measure"){b.style.display="block";b.textContent="Measure: click two points — the dimension STAYS on the plan. Click an endpoint on a fitting to stick it to that fitting. Hold Shift for horizontal/vertical lock. Click an existing measurement to select it, Del to remove. Esc, M or 📐 to exit.";cv.style.cursor="crosshair";}
@@ -6373,7 +6443,7 @@ function updateStats(){
     $("readout").textContent=`${lights.length} fittings · ${totalW.toFixed(0)} W · ${(room.length*room.width).toFixed(1)} m²`;
   }
 }
-function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();compute();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
+function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();compute();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(typeof renderRamps==="function")renderRamps();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
 
 // ---------------- undo / redo ----------------
 // Snapshot-based: every reversible action stores the whole editable state as one
@@ -6395,7 +6465,7 @@ function snapState(){
   // Selection is NOT captured: it must not count as a change, or merely clicking
   // a fitting to look at it would fill the undo stack with no-ops.
   return JSON.stringify({
-    l:lights,r:rooms,ms:measures,fx:fixtures,ob:obstructions,sp:strips,sid:nextStripId,vp:vplanes,vpid:nextVpId,
+    l:lights,r:rooms,ms:measures,fx:fixtures,ob:obstructions,sp:strips,sid:nextStripId,vp:vplanes,vpid:nextVpId,rp:ramps,rpid:nextRampId,
     ids:[nextLightId,nextRoomId,nextMeasId,nextObstId],
     ul:underlay?[underlay.mppx,underlay.offX,underlay.offY]:null,
     cal:calibrated,note:calibNote,ui
@@ -6407,7 +6477,7 @@ function restoreState(str){
   try{
     lights=s.l;rooms=s.r;measures=s.ms;fixtures=s.fx;obstructions=s.ob||[];
     strips=s.sp||[];if(s.sid)nextStripId=s.sid;
-    vplanes=s.vp||[];if(s.vpid)nextVpId=s.vpid;if(selectedVp!=null&&!vplanes.some(v=>v.id===selectedVp))selectedVp=null;
+    vplanes=s.vp||[];if(s.vpid)nextVpId=s.vpid;ramps=s.rp||[];if(s.rpid)nextRampId=s.rpid;if(selectedRamp!=null&&!ramps.some(v=>v.id===selectedRamp))selectedRamp=null;if(selectedVp!=null&&!vplanes.some(v=>v.id===selectedVp))selectedVp=null;
     nextLightId=s.ids[0];nextRoomId=s.ids[1];nextMeasId=s.ids[2];
     if(s.ids[3]!=null)nextObstId=s.ids[3];
     if(underlay&&s.ul){underlay.mppx=s.ul[0];underlay.offX=s.ul[1];underlay.offY=s.ul[2];}
@@ -6971,6 +7041,20 @@ function renderRooms(){
       roomStatsCache={};refresh();};
     const chu=document.createElement("span");chu.textContent="m";chu.style.cssText="opacity:.6";
     row2c.appendChild(chl);row2c.appendChild(chi);row2c.appendChild(chu);
+    // A18: floor level of this room above the datum — only matters next to a
+    // ramp/travelator (an upper lobby's fittings light the top of the ramp
+    // from level + mounting height). Shown once the plot has a ramp.
+    if(ramps.length||+r.level){
+      row2c.style.flexWrap="wrap";row2c.style.rowGap="4px";
+      const lvl=document.createElement("span");lvl.textContent="Floor level";lvl.style.marginLeft="0";
+      const lvi=document.createElement("input");lvi.type="number";lvi.step=0.05;lvi.min=-20;lvi.max=60;
+      lvi.value=+r.level||0;lvi.style.cssText=wpi.style.cssText;
+      lvi.title="Floor level of THIS room above the datum (lower floor = 0). E.g. the upper lobby at the top of a travelator = its floor level. Its fittings then light the ramp from level + mounting height.";
+      lvi.onclick=e=>e.stopPropagation();
+      lvi.onchange=e=>{const v=parseFloat(e.target.value);withUndo(()=>{if(!v)delete r.level;else r.level=Math.max(-20,Math.min(60,v));});refresh();};
+      const lvu=document.createElement("span");lvu.textContent="m";lvu.style.cssText="opacity:.6";
+      row2c.appendChild(lvl);row2c.appendChild(lvi);row2c.appendChild(lvu);
+    }
     // walls removed to joined rooms
     const nb=roomNeighbours(r);
     const row2d=document.createElement("div");
@@ -7203,6 +7287,17 @@ cv.addEventListener("pointerdown",e=>{
       return;
     }
   }
+  if(mode==="ramp"){
+    if(!rampA){
+      const h=rampHit(p);
+      if(h){selectedRamp=selectedRamp===h.id?null:h.id;renderRamps();draw();return;}
+      rampA=p;draw();return;
+    }
+    const q=orthoSnap(rampA,p,ORK(e));
+    if(Math.hypot(q.x-rampA.x,q.y-rampA.y)<0.5){rampA=null;draw();return;}
+    withUndo(()=>{const v=rampNew(rampA,q);ramps.push(v);selectedRamp=v.id;rampA=null;});
+    renderRamps();renderRooms();refresh();return;
+  }
   if(mode==="vplane"){
     if(!vpA){
       const h=vpHit(p);
@@ -7396,6 +7491,7 @@ cv.addEventListener("pointermove",e=>{
   if(mode==="detect"&&detA){draw();return;}
   if(mode==="furn"&&furnA){draw();return;}
   if(mode==="vplane"&&vpA){draw();return;}
+  if(mode==="ramp"&&rampA){draw();return;}
   if(mode==="plotarea"&&roomA){draw();return;}
   if(mode==="measure"&&measA){draw();return;}
   if(mode==="pan"&&panStart&&underlay){
@@ -7522,6 +7618,7 @@ const TOOLKEYS={
   x:{btn:"cutWallBtn",d:"Cut wall"},
   u:{btn:"furnBtn",d:"Furniture / columns"},
   p:{btn:"vplaneBtn",d:"Vertical plane (switchboard face)"},
+  j:{btn:"rampBtn",d:"Ramp / travelator"},
   k:{btn:"calibrateBtn",d:"Calibrate the drawing"},
   f:{btn:"zoomFit",d:"Zoom to fit"},
   l:{fn:()=>{setTab("fit");const i=$("libSearch");if(i)i.focus();},d:"Find a fitting in the library"},
@@ -7556,7 +7653,7 @@ if(/^https?:$/.test(location.protocol)&&!/^(localhost|127\.0\.0\.1)$/.test(locat
 // CAD convention: the bar under the plan always says where the cursor is, what
 // the light is there, which tool is live and which drafting aids are on; the
 // right button offers what can be done to the thing under it.
-var MODE_NAME={place:"Place fittings",select:"Select",rooms:"Rooms",cutwall:"Cut wall",furn:"Furniture",measure:"Measure",vplane:"Vertical plane",
+var MODE_NAME={place:"Place fittings",select:"Select",rooms:"Rooms",cutwall:"Cut wall",furn:"Furniture",measure:"Measure",vplane:"Vertical plane",ramp:"Ramp / travelator",
   calibrate:"Calibrate",pan:"Move drawing",movegrid:"Move grid",detect:"Find fittings",plotarea:"Plot area"};
 function sbLuxAt(p){
   const R=result;if(!p||!R||!R.grid||!R.grid.length)return null;
@@ -7646,7 +7743,7 @@ cv.addEventListener("contextmenu",e=>{
   // strip or the cut. A half-picked two-point command is cancelled instead.
   if(stripDraw||(mode==="cutwall"&&cutPts.length)){
     window.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));sbUpdate();return;}
-  if(calA||measA||roomA||furnA||detA||vpA){calA=null;measA=null;roomA=null;furnA=null;detA=null;vpA=null;draw();return;}
+  if(calA||measA||roomA||furnA||detA||vpA||rampA){calA=null;measA=null;roomA=null;furnA=null;detA=null;vpA=null;rampA=null;draw();return;}
   const p=toRoomRaw(e), items=[];
   const lt=hitLight(p), f=lt&&fixtures.find(x=>x.id===lt.fixtureId);
   const nSel=selCount();
@@ -7793,6 +7890,9 @@ window.addEventListener("keydown",e=>{
     return;
   }
   if((e.key==="Delete"||e.key==="Backspace")&&document.activeElement.tagName!=="INPUT"){
+    if(selectedRamp!=null&&(mode==="ramp"||mode==="rooms")){const id=selectedRamp;
+      withUndo(()=>{ramps=ramps.filter(v=>v.id!==id);selectedRamp=null;refresh();});return;
+    }
     if(selectedVp!=null&&(mode==="vplane"||mode==="rooms")){const id=selectedVp;
       withUndo(()=>{vplanes=vplanes.filter(v=>v.id!==id);selectedVp=null;refresh();});return;
     }
@@ -8130,6 +8230,7 @@ for(const n of document.querySelectorAll("aside section > .note:not([id]), aside
     measureBtn:'<path d="M2.5 13.5l11-11M2.5 13.5V10M2.5 13.5H6M13.5 2.5V6M13.5 2.5H10"/>',
     defRoomBtn:RICON.rooms, furnBtn:RICON.furn,
     vplaneBtn:'<rect x="3" y="2" width="4" height="12" rx=".6"/><path d="M9 8h5M12 6l2 2-2 2M4.5 5v1.5M4.5 9.5V11"/>',
+    rampBtn:'<path d="M1.5 13.5h3l8-9h2M4.5 13.5 12.5 4.5M7 11.5l1.5-1.6M10 8.1l1.5-1.6"/>',
     cutWallBtn:'<circle cx="4" cy="4.5" r="2"/><circle cx="4" cy="11.5" r="2"/><path d="M5.7 5.6 14 12M5.7 10.4 14 4"/>',
     detectBtn:'<circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/>',
     rerunDetect:'<path d="M13.5 8A5.5 5.5 0 1 1 11.8 4"/><path d="M12 1.5v2.8H9.2"/>',
@@ -8174,6 +8275,7 @@ $("clearRooms").onclick=()=>{
 $("furnBtn").onclick=()=>{setMode(mode==="furn"?"place":"furn");renderFurniture();};
 $("newRoomBtn").onclick=()=>{selectedRoom=null;if(mode!=="rooms")setMode("rooms");else{roomA=null;draw();}renderRooms();const b=$("modeBanner");if(b){b.style.display="block";b.textContent="New room: click the FIRST corner on the plan, then the opposite corner. Esc to cancel.";}cv.focus&&cv.focus();};
 $("vplaneBtn").onclick=()=>{setMode(mode==="vplane"?"place":"vplane");renderVplanes();};
+$("rampBtn").onclick=()=>{setMode(mode==="ramp"?"place":"ramp");renderRamps();};
 $("panBtn").onclick=()=>setMode(mode==="pan"?"place":"pan");
 function fitPlot(){
   if(!underlay)return;
@@ -8273,6 +8375,119 @@ function sbAttach(o){
   o.finish=o.finish||"grey";o.front=sbAutoFront(o);
   const [a,b]=sbEdge(o,o.front),v=vpNew(a,b);
   v.sbId=o.id;v.name="SB"+o.id+" face";v.z1=Math.min(2.0,o.h);o.vpId=v.id;vplanes.push(v);sbSync(o);
+}
+// ---- A18 Ramps / travelators (Gus 02/12/2026) ----
+// {id,name,ax,ay (bottom end, centre),bx,by (top end, centre),w,zb,zt (walking
+//  surface level at each end, m above datum),hb,ht (ceiling height above the
+//  walking surface at each end),target,step,fitCeil}
+// AS/NZS 1680.2.1 Table D1 item 2.3 (lifts, escalators, moving walks) sets NO
+// illuminance and refers to AS 1735 — so the target is the designer's/project
+// figure; 160 lx is the default (mall circulation).
+var ramps=[], nextRampId=1, selectedRamp=null, rampA=null, _heatDenom=0;
+function distToPoly(p,P){let d=Infinity;for(let i=0;i<P.length;i++)d=Math.min(d,distToSeg(p,P[i],P[(i+1)%P.length]));return d;}
+function rampGeom(rp){
+  const ex=rp.bx-rp.ax,ey=rp.by-rp.ay,L=Math.hypot(ex,ey);if(L<0.3)return null;
+  const ux=ex/L,uy=ey/L;
+  return{ax:rp.ax,ay:rp.ay,bx:rp.bx,by:rp.by,L,ux,uy,pX:-uy,pY:ux,dz:(+rp.zt||0)-(+rp.zb||0)};
+}
+function rampLocal(rp,x,y){const G=rampGeom(rp);if(!G)return null;
+  const dx=x-G.ax,dy=y-G.ay;return{G,t:(dx*G.ux+dy*G.uy)/G.L,s:dx*G.pX+dy*G.pY};}
+function inRamp(x,y,rp){const list=rp?[rp]:ramps;for(const r of list){const q=rampLocal(r,x,y);
+  if(q&&q.t>=0&&q.t<=1&&Math.abs(q.s)<=(+r.w||1.6)/2)return r;}return null;}
+function rampCeilAt(x,y){
+  for(const r of ramps){if(r.fitCeil===false)continue;const q=rampLocal(r,x,y);
+    if(!q||q.t<0||q.t>1||Math.abs(q.s)>(+r.w||1.6)/2+0.5)continue;   // 0.5 m either side: fittings along the edges count
+    const t=q.t;return (+r.zb||0)+t*((+r.zt||0)-(+r.zb||0))+(+r.hb||3)+t*((+r.ht||3)-(+r.hb||3));}
+  return null;
+}
+function rampCorners(rp){const G=rampGeom(rp);if(!G)return[];const h=(+rp.w||1.6)/2;
+  return[{x:G.ax+G.pX*h,y:G.ay+G.pY*h},{x:G.bx+G.pX*h,y:G.by+G.pY*h},{x:G.bx-G.pX*h,y:G.by-G.pY*h},{x:G.ax-G.pX*h,y:G.ay-G.pY*h}];}
+function rampNew(a,b){
+  const id=nextRampId++,rm=rooms.length?roomContaining(a):null,lv=rm?(+rm.level||0):0;
+  return{id,name:"TR"+id,ax:+a.x.toFixed(3),ay:+a.y.toFixed(3),bx:+b.x.toFixed(3),by:+b.y.toFixed(3),
+    w:1.6,zb:lv,zt:+(lv+5).toFixed(2),hb:4.5,ht:3.5,target:160,step:0.25,fitCeil:true};
+}
+function rampResOf(id){return (result.ramp||[]).find(r=>r.id===id)||null;}
+function rampVerdict(rp,R){return R?R.avg>=(+rp.target||0):null;}
+function rampHit(p){for(let i=ramps.length-1;i>=0;i--)if(inRamp(p.x,p.y,ramps[i]))return ramps[i];return null;}
+function renderRamps(){
+  let sec=$("rampSec");
+  if(!sec){sec=document.createElement("section");sec.id="rampSec";sec.dataset.tab="rooms";
+    sec.innerHTML='<div class="sect-t">Ramps &amp; travelators<span class="sinfo" title="A sloping walking surface between two floor levels. Draw with the ⟋ Ramp tool: click the BOTTOM end, then the TOP end (centre of the walkway). Lux is calculated ON the sloping surface. Fittings drawn over the ramp hang from its sloping ceiling (headroom at each end). Fittings in the lobbies at each end count from their room\'s floor level — set the upper lobby\'s Level in its room card. AS/NZS 1680.2.1 item 2.3 sets no lux for escalators / moving walks (refers to AS 1735): set the project target.">ⓘ</span></div><div id="rampList"></div>';
+    const vs=$("vplaneSec");(vs&&vs.parentElement?vs.parentElement:document.querySelector(".body>aside")).insertBefore(sec,vs||null);}
+  const host=$("rampList");host.innerHTML="";
+  if(!ramps.length){const d=document.createElement("div");d.className="note";d.textContent="None yet — pick ⟋ Ramp on the toolbar, click the bottom end then the top end of the travelator.";host.appendChild(d);return;}
+  for(const rp of ramps){
+    const R=rampResOf(rp.id),ok=rampVerdict(rp,R),G=rampGeom(rp);
+    const c=document.createElement("div");c.className="vp-card"+(selectedRamp===rp.id?" sel":"");
+    const rise=(+rp.zt||0)-(+rp.zb||0),deg=G?Math.atan2(rise,G.L)*180/Math.PI:0;
+    c.innerHTML=`<div class="vp-h"><input class="vp-n" value="${String(rp.name||"").replace(/"/g,"&quot;")}" title="Name (e.g. TR-01)">`+
+      `<span class="vp-r ${ok==null?"":ok?"ok":"bad"}">${R?Math.round(R.avg)+" lx "+(ok?"✓":"✗"):"—"}</span></div>`+
+      `<div class="note" style="margin:2px 0 4px">${G?G.L.toFixed(2):"—"} m on plan · ${G?Math.hypot(G.L,rise).toFixed(2):"—"} m on slope · ${deg.toFixed(1)}° (1:${rise>0.01&&G?(G.L/rise).toFixed(1):"∞"})`+
+      (R?`<br>E<sub>avg</sub> ${Math.round(R.avg)} · E<sub>min</sub> ${Math.round(R.min)} · E<sub>max</sub> ${Math.round(R.max)} lx · U₀ ${R.u0.toFixed(2)}`:"")+`</div>`;
+    const f=(lbl,key,min,max,step,tip)=>{const r=document.createElement("div");r.className="row";r.title=tip||"";
+      const sp=document.createElement("span");sp.textContent=lbl;const i=document.createElement("input");
+      i.className="num";i.type="number";i.min=min;i.max=max;i.step=step;i.value=rp[key];
+      i.onchange=()=>withUndo(()=>{const v=parseFloat(i.value);if(isFinite(v))rp[key]=Math.max(min,Math.min(max,v));refresh();});
+      r.appendChild(sp);r.appendChild(i);c.appendChild(r);};
+    f("Bottom level (m)","zb",-20,60,0.05,"Walking surface level at the bottom end, above the datum (lower floor = 0)");
+    f("Top level (m)","zt",-20,60,0.05,"Walking surface level at the top end — normally the upper floor level");
+    f("Ceiling above, bottom (m)","hb",1.8,30,0.05,"Ceiling / soffit height ABOVE the walking surface at the bottom end");
+    f("Ceiling above, top (m)","ht",1.8,30,0.05,"Ceiling / soffit height ABOVE the walking surface at the top end. The ceiling slopes straight between the two.");
+    f("Width (m)","w",0.4,10,0.05,"Width of the walking surface (the calculated strip)");
+    f("Target (lx)","target",0,2000,10,"Project target. AS/NZS 1680.2.1 item 2.3 gives none for escalators / moving walks — refers to AS 1735");
+    const ck=document.createElement("label");ck.className="row";ck.style.cursor="pointer";
+    ck.innerHTML=`<span>Fittings over it hang from its ceiling</span><input type="checkbox" ${rp.fitCeil!==false?"checked":""}>`;
+    ck.querySelector("input").onchange=e=>withUndo(()=>{rp.fitCeil=e.target.checked;refresh();});c.appendChild(ck);
+    const bar=document.createElement("div");bar.className="flexrow";bar.style.marginTop="4px";
+    bar.innerHTML='<button class="btn sm" data-a="flip" title="Swap the bottom and top ends">⇅ Flip direction</button><button class="btn sm danger" data-a="del">Delete</button>';
+    bar.querySelector('[data-a="flip"]').onclick=()=>withUndo(()=>{[rp.ax,rp.bx]=[rp.bx,rp.ax];[rp.ay,rp.by]=[rp.by,rp.ay];[rp.zb,rp.zt]=[rp.zt,rp.zb];[rp.hb,rp.ht]=[rp.ht,rp.hb];refresh();});
+    bar.querySelector('[data-a="del"]').onclick=()=>withUndo(()=>{ramps=ramps.filter(z=>z!==rp);if(selectedRamp===rp.id)selectedRamp=null;refresh();});
+    c.appendChild(bar);
+    c.querySelector(".vp-n").onchange=e=>withUndo(()=>{rp.name=e.target.value.trim()||rp.name;refresh();});
+    c.onclick=e=>{if(e.target.closest("input,button,label"))return;selectedRamp=rp.id;renderRamps();draw();};
+    host.appendChild(c);
+  }
+}
+function drawRamps(){
+  if(!ramps.length&&!(mode==="ramp"&&rampA))return;
+  ctx.save();
+  const dn=typeof _heatDenom!=="undefined"&&_heatDenom>0?_heatDenom:300;
+  for(const rp of ramps){
+    const G=rampGeom(rp);if(!G)continue;
+    const R=rampResOf(rp.id),ok=rampVerdict(rp,R),sel=selectedRamp===rp.id,w=+rp.w||1.6;
+    // the walking surface's own illuminance, cell by cell
+    if(R){for(let r=0;r<R.rows;r++)for(let c=0;c<R.cols;c++){
+      const t0=c/R.cols,t1=(c+1)/R.cols,s0=(r/R.rows-0.5)*w,s1=((r+1)/R.rows-0.5)*w;
+      const Q=[[t0,s0],[t1,s0],[t1,s1],[t0,s1]].map(([t,s])=>[px(G.ax+G.ux*G.L*t+G.pX*s),py(G.ay+G.uy*G.L*t+G.pY*s)]);
+      const[cr,cg,cb]=ramp(Math.pow(Math.min(1,R.E[r*R.cols+c]/dn),0.72));
+      ctx.fillStyle=`rgb(${cr|0},${cg|0},${cb|0})`;ctx.beginPath();Q.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();ctx.fill();
+    }}
+    const C=rampCorners(rp).map(p=>[px(p.x),py(p.y)]);
+    const col=ok==null?"#27b8a8":ok?"#41d07f":"#ff5f5f";
+    ctx.strokeStyle=col;ctx.lineWidth=sel?3:2;ctx.beginPath();C.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();ctx.stroke();
+    // up-slope chevrons along the centre line
+    ctx.lineWidth=1.5;ctx.strokeStyle="rgba(20,20,20,.55)";
+    const hw=Math.min(w*0.3,0.5),n=Math.max(2,Math.round(G.L/1.5));
+    for(let i=1;i<=n;i++){const t=i/(n+1),cx=G.ax+G.ux*G.L*t,cy=G.ay+G.uy*G.L*t;
+      ctx.beginPath();ctx.moveTo(px(cx-G.ux*0.25+G.pX*hw),py(cy-G.uy*0.25+G.pY*hw));ctx.lineTo(px(cx+G.ux*0.1),py(cy+G.uy*0.1));
+      ctx.lineTo(px(cx-G.ux*0.25-G.pX*hw),py(cy-G.uy*0.25-G.pY*hw));ctx.stroke();}
+    ctx.font="bold 11px ui-monospace,monospace";ctx.textAlign="center";
+    const lab=(rp.name||"Ramp")+"  "+n2(rp.zb)+"→"+n2(rp.zt)+" m"+(R?"  "+Math.round(R.avg)+" lx "+(ok?"✓":"✗"):"");
+    const mx=px((G.ax+G.bx)/2+G.pX*(w/2+0.35)),my=py((G.ay+G.by)/2+G.pY*(w/2+0.35));
+    ctx.fillStyle="rgba(255,255,255,.85)";const tw=ctx.measureText(lab).width;ctx.fillRect(mx-tw/2-3,my-11,tw+6,15);
+    ctx.fillStyle=col==="#27b8a8"?"#145":col;ctx.fillText(lab,mx,my);
+    ctx.font="10px ui-monospace,monospace";ctx.fillStyle="#333";
+    ctx.fillText("BTM",px(G.ax-G.ux*0.3),py(G.ay-G.uy*0.3)+4);ctx.fillText("TOP",px(G.bx+G.ux*0.3),py(G.by+G.uy*0.3)+4);
+  }
+  if(mode==="ramp"&&rampA&&hover&&!printPlan){
+    const q=orthoSnap(rampA,hover,lastShift);
+    ctx.strokeStyle="#27b8a8";ctx.lineWidth=2;ctx.setLineDash([6,4]);
+    ctx.beginPath();ctx.moveTo(px(rampA.x),py(rampA.y));ctx.lineTo(px(q.x),py(q.y));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle="#27b8a8";ctx.font="bold 12px ui-monospace,monospace";ctx.textAlign="center";
+    ctx.fillText("⟋ "+Math.hypot(q.x-rampA.x,q.y-rampA.y).toFixed(2)+" m (bottom → top)",(px(rampA.x)+px(q.x))/2,(py(rampA.y)+py(q.y))/2-10);
+  }
+  ctx.textAlign="left";ctx.restore();
 }
 function vpHit(p){const tol=8/effScale();let best=null,bd=tol;
   for(const v of vplanes){const d=distToSeg(p,{x:v.x0,y:v.y0},{x:v.x1,y:v.y1});if(d<bd){bd=d;best=v;}}return best;}
@@ -8640,6 +8855,7 @@ function assessRegion0(pts){
     // top of one is — which is why the test is against the block's HEIGHT and
     // not merely its footprint.
     if(obstructions.length&&insideObst(ax,ay,assessWp))continue;
+    if(ramps.length&&inRamp(ax,ay))continue;   // the ramp surface is assessed on its own (A18)
     const v=sample(ax,ay);sum+=v;if(v<min)min=v;if(v>max)max=v;n++;
   }
   if(!n){
@@ -9067,7 +9283,7 @@ function build3DScene(){
     for(const r of rooms){
       // soffit heights made relative to the plane, like wallH
       const oiv=roomOpenIv(r,room.ceilH).map(l=>l.map(v=>[v[0],v[1],v[2]-room.workPlane]));
-      regs.push({name:r.name||"Room",pts:r.pts,ls:roomLights(r),open:!!r.open,   // one room per fitting
+      regs.push({name:r.name||"Room",pts:r.pts,ls:roomLights(r),open:!!r.open,lv:+r.level||0,   // one room per fitting; lv = floor level (A18)
         wallH:Math.max(0.3,roomCeilOf(r,room.ceilH)-room.workPlane),openIv:oiv.some(l=>l.length)?oiv:null});
     }
   }
@@ -9076,6 +9292,8 @@ function build3DScene(){
   for(const g of regs)for(const p of g.pts){
     x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y);
   }
+  for(const rp of (typeof ramps!=="undefined"?ramps:[]))for(const p of rampCorners(rp)){
+    x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y);}
   return {regs,x0,y0,x1,y1,room,wallH:Math.max(0.3,room.ceilH-room.workPlane)};
 }
 // Render the scene into (X,Y,BW,BH). Greyscale work-plane luminance (prints well),
@@ -9132,8 +9350,10 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   let fitH=wallH;
   for(const r of regs)for(const lt of (r.ls||[])){
     const f=fixtures.find(x=>x.id===lt.fixtureId);if(!f)continue;
-    fitH=Math.max(fitH,Math.max(0.05,mhOf(lt,f)-room.workPlane));
+    fitH=Math.max(fitH,Math.max(0.05,mhOf(lt,f)-room.workPlane)+(r.lv||0));
   }
+  for(const r of regs)if(r.lv)fitH=Math.max(fitH,r.lv+(r.wallH||wallH));
+  for(const rp of (typeof ramps!=="undefined"?ramps:[]))fitH=Math.max(fitH,(+rp.zt||0)+(+rp.ht||0)-room.workPlane,(+rp.zb||0)+(+rp.hb||0)-room.workPlane);
   const k=Math.min((BW*0.94)/(dsum*C),(SBH*0.96-headroom)/(dsum*S+fitH*ZR));
   const zk=k*ZR;
   const ox=X+BW/2+((y1-y0)-(x1-x0))*C*k/2;
@@ -9194,7 +9414,11 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   const labels=[];     // room name chips, placed last
   const faces=[];      // every wall quad and floor cell, depth-sorted below
   const wallEdges=[];  // wall top rails and corners, drawn over the surfaces
+  const P0=P;
   for(const r of regs){
+    // A18: a room on an upper floor is drawn at its level (an upper lobby
+    // at the top of a travelator), so everything in this block is lifted.
+    const LV=r.lv||0, P=LV?(x,y,z)=>P0(x,y,(z||0)+LV):P0;
     const pts=r.pts,ccw=area2(pts)>0;
     let bx0=Infinity,by0=Infinity,bx1=-Infinity,by1=-Infinity;
     for(const p of pts){bx0=Math.min(bx0,p.x);by0=Math.min(by0,p.y);bx1=Math.max(bx1,p.x);by1=Math.max(by1,p.y);}
@@ -9288,7 +9512,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       // wholly under a block that stands above the plane: hidden, not drawn
       if(obstructions.length&&obstructions.some(o=>c0.x>=Math.min(o.x0,o.x1)&&c2.x<=Math.max(o.x0,o.x1)&&c0.y>=Math.min(o.y0,o.y1)&&c2.y<=Math.max(o.y0,o.y1)&&(+o.h||0)>room.workPlane))continue;
       faces.push({
-        d:cx+cy, wall:0, floor:1,
+        d:cx+cy, wall:0, floor:LV?0:1,
         q:[P(c0.x,c0.y,0),P(c1.x,c1.y,0),P(c2.x,c2.y,0),P(c3.x,c3.y,0)],
         fill:plot3Dmono?null:shade(luxAtW(inC?cx:(c0.x+c2.x)/2,inC?cy:(c0.y+c2.y)/2)),
         lum:plot3Dmono?[lumFloor(inC?cx:(c0.x+c2.x)/2,inC?cy:(c0.y+c2.y)/2)]:null,
@@ -9296,7 +9520,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
         clip:(nIn===4)?null:scr                        // straddles the edge: clip it
       });
     }
-    outlines.push(pts);
+    outlines.push(LV?pts.map(p=>({x:p.x,y:p.y,lv:LV})):pts);
     for(const lt of r.ls){
       const f=fixtures.find(x=>x.id===lt.fixtureId);if(!f)continue;
       const z=Math.max(0.05,mhOf(lt,f)-room.workPlane);
@@ -9304,7 +9528,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       // Only the 3D marker changes: isPole() is still true everywhere else, so
       // the plan symbol and the 360-degree aiming are untouched.
       const pw=isPoleWall(f);
-      markers.push({lt,f,z,isB:isBatten(f),isPole:isPole(f)&&!pw,isWall:isWall(f),isPW:pw,isEx:!!f&&f.shape==="exit"});
+      markers.push({lt,f,z:z+LV,isB:isBatten(f),isPole:isPole(f)&&!pw,isWall:isWall(f),isPW:pw,isEx:!!f&&f.shape==="exit"});
     }
     labels.push({r,bx0,by0,bx1,by1});
   }
@@ -9319,6 +9543,31 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     box([P(ox0,oy1,0),P(ox1,oy1,0),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox0/2+ox1/2+oy1+0.001,side);   // +y face
     box([P(ox1,oy0,0),P(ox1,oy1,0),P(ox1,oy1,zt),P(ox1,oy0,zt)],ox1+oy0/2+oy1/2+0.001,side);   // +x face
     box([P(ox0,oy0,zt),P(ox1,oy0,zt),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox1+oy1+0.002,top);          // top
+  }
+  // A18 RAMPS: the sloping walking surface at its true levels (relative to the
+  // plane the view stands on), coloured by its own calculated illuminance,
+  // with the two side skirts so the rise reads.
+  for(const rp of (typeof ramps!=="undefined"?ramps:[])){
+    const G=rampGeom(rp),R=rampResOf(rp.id);if(!G)continue;
+    const w=+rp.w||1.6,z0=(+rp.zb||0)-room.workPlane,dz=G.dz;
+    const at=(t,s,up)=>P(G.ax+G.ux*G.L*t+G.pX*s,G.ay+G.uy*G.L*t+G.pY*s,Math.max(0,z0+dz*t+(up||0)));
+    const NC=R?R.cols:24,NR=R?Math.min(R.rows,6):3;
+    for(let c=0;c<NC;c++)for(let r=0;r<NR;r++){
+      const t0=c/NC,t1=(c+1)/NC,s0=(r/NR-0.5)*w,s1=((r+1)/NR-0.5)*w,tm=(t0+t1)/2,sm=(s0+s1)/2;
+      let E=0;if(R){const rr=Math.min(R.rows-1,Math.floor((r+0.5)/NR*R.rows));E=R.E[rr*R.cols+c];}
+      faces.push({d:G.ax+G.ux*G.L*tm+G.pX*sm+G.ay+G.uy*G.L*tm+G.pY*sm+0.003,wall:0,
+        q:[at(t0,s0),at(t1,s0),at(t1,s1),at(t0,s1)],fill:plot3Dmono?"#bbb":shade(E),edge:null});
+    }
+    for(const sd of [-w/2,w/2]){const n=12;for(let i=0;i<n;i++){const t0=i/n,t1=(i+1)/n;
+      faces.push({d:G.ax+G.ux*G.L*(t0+t1)/2+G.pX*sd+G.ay+G.uy*G.L*(t0+t1)/2+G.pY*sd+0.002,wall:0,
+        q:[P(G.ax+G.ux*G.L*t0+G.pX*sd,G.ay+G.uy*G.L*t0+G.pY*sd,Math.max(0,z0)),P(G.ax+G.ux*G.L*t1+G.pX*sd,G.ay+G.uy*G.L*t1+G.pY*sd,Math.max(0,z0)),at(t1,sd),at(t0,sd)],
+        fill:"#c9c5bd",edge:"#6a665f"});}}
+  }
+  // fittings over a ramp belong to no room: mark them here, at their ramp-ceiling height
+  if(typeof ramps!=="undefined"&&ramps.length)for(const lt of lights){
+    if(rooms.some(r=>pip({x:lt.x,y:lt.y},r.pts))||rampCeilAt(lt.x,lt.y)==null)continue;
+    const f=fixtures.find(x=>x.id===lt.fixtureId);if(!f)continue;
+    markers.push({lt,f,z:Math.max(0.05,mhOf(lt,f)-room.workPlane),isB:isBatten(f),isPole:false,isWall:false,isPW:false,isEx:f.shape==="exit"});
   }
   // Far surfaces first. At equal depth a wall goes down before the floor cell that
   // meets it, so the join reads cleanly instead of the floor nibbling the skirting.
@@ -9376,7 +9625,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   g.strokeStyle=INK.line;g.lineWidth=1.1;
   for(const pts of outlines){
     g.beginPath();
-    pts.forEach((p,i)=>{const q=P(p.x,p.y,0);i?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y);});
+    pts.forEach((p,i)=>{const q=P(p.x,p.y,p.lv||0);i?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y);});
     g.closePath();g.stroke();
   }
   // --- room labels, above the scene ---
@@ -10054,6 +10303,34 @@ function buildReportPages(){
             sb.map(o=>{const v=vplanes.find(z=>z.id===o.vpId),f=SB_FINISHES.find(z=>z.key===o.finish);
               return (v?v.name:"SB"+o.id)+" "+(o.x1-o.x0).toFixed(2)+"×"+(o.y1-o.y0).toFixed(2)+"×"+n2(o.h)+" m, "+(f?f.label:"finish")+" ρ "+(+o.rho).toFixed(2);}).join("; ")+".";})();
       for(const ln of rptWrap(g,vnote,CW)){g.fillText(ln,MG,y);y+=F(11);}
+      y+=F(10);
+    }
+
+    // ---- RAMPS / TRAVELATORS (A18) ----
+    const rpRows=ramps.map(v=>({v,R:rampResOf(v.id)})).filter(x=>x.R);
+    if(rpRows.length){
+      if(y+F(70)>H-MG-F(26)){closePage();openPage(false,"Ramps / travelators");}
+      else y=rptSection(g,y,"Ramps / travelators — on the sloping walking surface");
+      const VX=[0.42,0.52,0.62,0.72,0.82,1.00].map(f=>MG+CW*f);
+      g.font=font(8.5,true);g.fillStyle="#555";g.textAlign="left";g.fillText("RAMP",MG,y);
+      g.textAlign="right";["TARGET","E AVG","E MIN","E MAX","U₀","RESULT"].forEach((h,i)=>g.fillText(h,VX[i],y));g.textAlign="left";
+      y+=F(4);g.strokeStyle="#bbb";g.lineWidth=1;g.beginPath();g.moveTo(MG,y);g.lineTo(W-MG,y);g.stroke();y+=rowH*0.9;
+      for(const{v,R}of rpRows){
+        if(y+rowH>H-MG-F(26)){closePage();openPage(false,"Ramps / travelators (cont.)");}
+        const ok=rampVerdict(v,R);
+        g.font=font(10.5);g.fillStyle="#222";g.textAlign="left";
+        g.fillText(rptFit(g,(v.name||"Ramp")+"  "+n2(v.zb)+"→"+n2(v.zt)+" m, "+R.Ls.toFixed(1)+" m @ "+R.deg.toFixed(1)+"°, "+n2(v.w)+" m wide",CW*0.40),MG,y);
+        g.textAlign="right";
+        [Math.round(v.target)+" lx",Math.round(R.avg)+" lx",Math.round(R.min)+" lx",Math.round(R.max)+" lx",R.u0.toFixed(2)].forEach((t,i)=>g.fillText(t,VX[i],y));
+        g.font=font(10.5,true);g.fillStyle=ok?"#177a45":"#b3121d";g.fillText(ok?"COMPLIES":"BELOW TARGET",VX[5],y);
+        g.textAlign="left";y+=rowH;
+      }
+      g.font=font(8.5);g.fillStyle="#555";
+      const rnote="Maintained illuminance ON the sloping walking surface (normal tilted by the slope), at the true level of every point. Fittings over a ramp hang from its sloping ceiling ("+
+        rpRows.map(x=>(x.v.name||"Ramp")+": "+n2(x.v.hb)+" m above the walkway at the bottom, "+n2(x.v.ht)+" m at the top").join("; ")+
+        "); fittings in adjoining rooms count from their room's floor level. DIRECT COMPONENT ONLY — no inter-reflected light is added, so the figures are conservative. "+
+        "AS/NZS 1680.2.1 Table D1 item 2.3 (lifts, escalators, moving walks) sets no illuminance and refers to AS 1735; the target shown is the project figure.";
+      for(const ln of rptWrap(g,rnote,CW)){g.fillText(ln,MG,y);y+=F(11);}
       y+=F(10);
     }
 
@@ -10827,6 +11104,8 @@ function collectModel(){
     nextObstId,
     vplanes:JSON.parse(JSON.stringify(vplanes)),
     nextVpId,
+    ramps:JSON.parse(JSON.stringify(ramps)),
+    nextRampId,
     strips:JSON.parse(JSON.stringify(strips)),
     nextStripId,
     measures:JSON.parse(JSON.stringify(measures)),
@@ -10929,6 +11208,7 @@ function applyModel(m){
   // saved with rather than silently re-calculating.
   obstructions=m.obstructions||[];
   vplanes=m.vplanes||[];nextVpId=m.nextVpId||(vplanes.reduce((a,v)=>Math.max(a,v.id),0)+1);selectedVp=null;
+  ramps=m.ramps||[];nextRampId=m.nextRampId||(ramps.reduce((a,v)=>Math.max(a,v.id),0)+1);selectedRamp=null;
   nextObstId=m.nextObstId||(Math.max(0,...obstructions.map(o=>o.id),0)+1);
   // models saved before LED strips simply have none
   strips=m.strips||[];nextStripId=m.nextStripId||(Math.max(0,...strips.map(z=>z.id),0)+1);selectedStrip=null;stripDraw=null;
@@ -11037,7 +11317,7 @@ $("modelFile").onchange=e=>{
 // SAVE BEFORE CLOSE (CAD convention). Browsers show their own fixed wording
 // ("Leave site? Changes you made may not be saved") — custom text is not allowed.
 window.addEventListener("beforeunload",e=>{
-  if(modelDirty&&(lights.length||rooms.length||strips.length||vplanes.length)){e.preventDefault();e.returnValue="";return "";}
+  if(modelDirty&&(lights.length||rooms.length||strips.length||vplanes.length||ramps.length)){e.preventDefault();e.returnValue="";return "";}
 });
 
 // ---------------- inputs trigger recompute ----------------
@@ -11113,7 +11393,7 @@ function resetAll(){
   syncProjTag();
   if($("j7Ovr"))$("j7Ovr").value="";
   viewZoom=1;viewX=0;viewY=0;
-  obstructions=[];nextObstId=1;selectedObst=null;vplanes=[];nextVpId=1;selectedVp=null;
+  obstructions=[];nextObstId=1;selectedObst=null;vplanes=[];nextVpId=1;selectedVp=null;ramps=[];nextRampId=1;selectedRamp=null;
   roomStatsCache={};
   setMode("place");
   renderFixtures();renderRooms();renderFurniture();

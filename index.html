@@ -3661,7 +3661,8 @@ function compute(){
     for(const rp of ramps){
       const G=rampGeom(rp);if(!G)continue;
       const K=rampKindOf(rp);
-      const sp=Math.max(0.1,+rp.step||0.25), w=Math.max(0.3,+rp.w||1.6);
+      // while dragging: a coarser ramp grid and the last exact bounce (redone on release)
+      const sp=Math.max(fastPreview?0.6:0.1,+rp.step||0.25), w=Math.max(0.3,+rp.w||1.6);
       const cols=Math.max(2,Math.min(160,Math.round(G.L/sp))), rows=Math.max(1,Math.min(24,Math.round(w/sp)));
       const Ls=Math.hypot(G.L,G.dz), sA=G.dz/Ls, cA=G.L/Ls;
       const nX=-sA*G.ux, nY=-sA*G.uy, nZ=cA;             // unit normal of the walking surface
@@ -3731,7 +3732,8 @@ function compute(){
       const rhoF=rampRhoOf(rp), rhoC=+(rp.rhoC!=null?rp.rhoC:K.rhoC), rhoW=sideWalls?+(rp.rhoW!=null?rp.rhoW:K.rhoW):0, rhoE=closedEnds?rhoW:0;
       const hb=+rp.hb||3, ht=+rp.ht||3, H=(hb+ht)/2*cA;     // perpendicular depth of the cavity
       let Eind=0, Mrep=null, rampInd=null;
-      if(room.interRefl&&(rhoF>0||rhoC>0||rhoW>0)){
+      if(fastPreview&&room.interRefl&&RAMP_IND.has(rp.id))Eind=RAMP_IND.get(rp.id);
+      else if(room.interRefl&&(rhoF>0||rhoC>0||rhoW>0)){
         const hd=t=>(hb+(ht-hb)*t);   // vertical headroom along the ramp
         const NS=Math.max(6,Math.min(24,Math.round(Ls/1.0)));
         // patch index: floor i | ceil NS+i | side(-) band b: 2NS+2i+b | side(+): 4NS+2i+b | end0 6NS | end1 6NS+1
@@ -3809,7 +3811,7 @@ function compute(){
           const l=(c+0.5)/cols*Ls, a=((r+0.5)/rows-0.5)*w;let acc=0;
           for(const d of VPD)acc+=M[hit(l,a,0.005,d[1],d[2],d[0])];
           const v=acc/VPD.length;rampInd[r*cols+c]=v;si+=v;}
-        Eind=si/(cols*rows);
+        Eind=si/(cols*rows);RAMP_IND.set(rp.id,Eind);
         let phiDir=0;for(let i=0;i<NP;i++)phiDir+=E0[i]*area[i];
         Mrep={NS,H,phiSrc:S.reduce((q,o)=>q+(o.s.fl||0),0)*room.mf,phiDir,Mfloor:Array.from(M.slice(0,NS)),Mceil:Array.from(M.slice(NS,2*NS))};
       }
@@ -4369,7 +4371,12 @@ function stripSources(room){
   for(const st of strips){
     const f=fixtures.find(x=>x.id===st.fixtureId);if(!isStrip(f))continue;
     const M=stripMountOf(st), mh=Math.max(0,+st.mh||0);
-    const hRef=Math.max(0.1,Math.abs(mh-room.workPlane));
+    // At a ramp the run's height is above the RAMP SURFACE, and that surface is
+    // what it lights: spacing from mh there, not from the (much smaller) gap to
+    // the floor plane - a 0.9 m handrail run over a 0.7 m plane was being cut
+    // every 50 mm, ~2000 sources for two 31 m rails (02/12/2026, laggy).
+    const atRamp=ramps.length&&st.pts.some(q=>rampSurfAt(q.x,q.y)!=null);
+    const hRef=Math.max(0.1,atRamp?mh:Math.abs(mh-room.workPlane));
     // a quarter of the height above the plane: the summed point sources are
     // then within ~0.1% of the continuous line (golden G25b checks it)
     const {subs}=stripSubs(st,Math.max(0.05,Math.min(0.5,hRef/4)));
@@ -8531,6 +8538,7 @@ function sbAttach(o){
 // illuminance and refers to AS 1735 — so the target is the designer's/project
 // figure; 160 lx is the default (mall circulation).
 var ramps=[], nextRampId=1, selectedRamp=null, rampA=null, _heatDenom=0;
+const RAMP_IND=new Map();   // ramp id -> last exact mean inter-reflected lx (drag preview only)
 // Ramp types. Targets: AS/NZS 1680.2.1:2008 Table D1 — item 2.1 corridors,
 // passageways, RAMPS 40 lx at floor level; item 11.3 car park aisles, RAMPS,
 // circulating roads 40 lx; item 2.3 lifts/escalators/moving walks: no figure

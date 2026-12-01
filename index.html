@@ -6355,7 +6355,7 @@ function updateStats(){
     $("readout").textContent=`${lights.length} fittings · ${totalW.toFixed(0)} W · ${(room.length*room.width).toFixed(1)} m²`;
   }
 }
-function refresh(){compute();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();}
+function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();compute();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
 
 // ---------------- undo / redo ----------------
 // Snapshot-based: every reversible action stores the whole editable state as one
@@ -6829,6 +6829,22 @@ function renderFurniture(){
     if(o.kind==="column"){const r=document.createElement("div");r.className="note";r.textContent="Height: full room height ("+(+o.h).toFixed(2)+" m, follows the ceiling)";card.appendChild(r);}
     else mk("Height (m)",o.h,0.05,15,0.01,v=>{o.h=Math.max(0.05,Math.min(15,v||0.72));});
     mk("Reflectance ρ",o.rho,0,0.95,0.05,v=>{o.rho=Math.max(0,Math.min(0.95,v||0));});
+    if(o.kind==="switchboard"){
+      const sel=(label,opts,val,set)=>{const r=document.createElement("div");r.className="row";
+        const sp=document.createElement("span");sp.textContent=label;const s=document.createElement("select");
+        for(const[k,t]of opts){const op=document.createElement("option");op.value=k;op.textContent=t;if(k===val)op.selected=true;s.appendChild(op);}
+        s.onchange=()=>{const b=snapState();set(s.value);commitUndo(b);renderFurniture();refresh();};
+        r.appendChild(sp);r.appendChild(s);card.appendChild(r);};
+      sel("Finish",SB_FINISHES.map(f=>[f.key,f.label+" ρ "+f.rho.toFixed(2)]),o.finish,
+        k=>{o.finish=k;const f=SB_FINISHES.find(z=>z.key===k);if(f)o.rho=f.rho;});
+      sel("Front faces",[["up","Up (on plan)"],["down","Down"],["left","Left"],["right","Right"]],o.front,k=>{o.front=k;});
+      const R=o.vpId!=null?vpResOf(o.vpId):null,v=vplanes.find(z=>z.id===o.vpId);
+      const n=document.createElement("div");n.className="note";
+      if(!v){n.textContent="No face plane. ";const b=document.createElement("button");b.className="btn sm";b.textContent="Add face plane";
+        b.onclick=()=>{const s=snapState();sbAttach(o);commitUndo(s);renderFurniture();refresh();};n.appendChild(b);}
+      else n.innerHTML="Face plane <b>"+v.name+"</b> "+n2(v.z0)+"–"+n2(v.z1)+" m: "+(R?"E<sub>avg</sub> "+Math.round(R.avg)+" lx, E<sub>min</sub> "+Math.round(R.min)+" lx, U₀ "+R.u0.toFixed(2)+" — "+(vpVerdict(v,R)?"✓ ≥ ":"✗ < ")+Math.round(v.target)+" lx":"—");
+      card.appendChild(n);
+    }
     list.appendChild(card);
   }
 }
@@ -7201,6 +7217,7 @@ cv.addEventListener("pointerdown",e=>{
       x0:+X0.toFixed(2),y0:+Y0.toFixed(2),x1:+X1.toFixed(2),y1:+Y1.toFixed(2),
       h:pr.h!=null?pr.h:+roomCeilOf(roomContaining({x:(X0+X1)/2,y:(Y0+Y1)/2}),roomVals().ceilH).toFixed(2),rho:pr.rho};
     obstructions.push(o);selectedObst=o.id;
+    if(o.kind==="switchboard")sbAttach(o);
     commitUndo(before);
     renderFurniture();refresh();
     return;
@@ -8192,6 +8209,52 @@ function vpNew(a,b){
   return{id,name:"SB"+id,x0:+a.x.toFixed(3),y0:+a.y.toFixed(3),x1:+b.x.toFixed(3),y1:+b.y.toFixed(3),
     z0:0.5,z1:2.0,side:(!inA&&inB)?-1:1,step:0.25,target:160};
 }
+// ---- Switchboards (Gus 01/12/2026) ----
+// A switchboard is a furniture block (kind "switchboard") — so it shadows and
+// takes part in the bounce like any solid enclosure — that OWNS a vertical
+// calculation plane on its front face (o.vpId <-> v.sbId). The plane follows
+// the board: move/resize the board and the face plane moves with it. Finishes
+// are typical light-reflectance values of powder-coated board enclosures; the
+// default is the light grey most AS/NZS boards ship in (RAL 7035 class).
+const SB_FINISHES=[
+  {key:"grey",  label:"Light grey powder coat (RAL 7035 type)", rho:0.55},
+  {key:"orange",label:"Orange powder coat (X15 type)",          rho:0.30},
+  {key:"white", label:"White / off-white powder coat",         rho:0.75},
+  {key:"dark",  label:"Mid / dark grey powder coat",           rho:0.25},
+  {key:"steel", label:"Stainless / galvanised (bare metal)",   rho:0.45},
+];
+const SB_FACES={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+function sbEdge(o,f){
+  return f==="up"?[{x:o.x0,y:o.y0},{x:o.x1,y:o.y0}]:f==="down"?[{x:o.x0,y:o.y1},{x:o.x1,y:o.y1}]:
+         f==="left"?[{x:o.x0,y:o.y0},{x:o.x0,y:o.y1}]:[{x:o.x1,y:o.y0},{x:o.x1,y:o.y1}];
+}
+// Front = the long side with the most clear floor in front of it (the access side).
+function sbAutoFront(o){
+  const long=(o.x1-o.x0)>=(o.y1-o.y0)?["up","down"]:["left","right"];
+  let best=long[0],bs=-1;
+  for(const f of long){const [a,b]=sbEdge(o,f),d=SB_FACES[f],m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};let s=0;
+    for(let t=0.1;t<=3;t+=0.1){const q={x:m.x+d[0]*t,y:m.y+d[1]*t};if(rooms.length&&!roomContaining(q))break;if(insideObst(q.x,q.y,0))break;s=t;}
+    if(s>bs){bs=s;best=f;}}
+  return best;
+}
+function sbSync(o){
+  const v=vplanes.find(z=>z.id===o.vpId);if(!v){o.vpId=null;return;}
+  const [a,b]=sbEdge(o,o.front||"down"),d=SB_FACES[o.front||"down"];
+  const ex=b.x-a.x,ey=b.y-a.y,l=Math.hypot(ex,ey)||1;
+  v.x0=+a.x.toFixed(3);v.y0=+a.y.toFixed(3);v.x1=+b.x.toFixed(3);v.y1=+b.y.toFixed(3);
+  v.side=((-ey/l)*d[0]+(ex/l)*d[1])>0?1:-1;
+  if(v.z1>o.h)v.z1=+o.h.toFixed(2);if(v.z0>=v.z1)v.z0=Math.max(0,+(v.z1-0.25).toFixed(2));
+}
+function sbSyncAll(){
+  for(const o of obstructions)if(o.kind==="switchboard"&&o.vpId!=null)sbSync(o);
+  // a board deleted by any route takes its face plane with it
+  vplanes=vplanes.filter(v=>v.sbId==null||obstructions.some(o=>o.id===v.sbId&&o.vpId===v.id));
+}
+function sbAttach(o){
+  o.finish=o.finish||"grey";o.front=sbAutoFront(o);
+  const [a,b]=sbEdge(o,o.front),v=vpNew(a,b);
+  v.sbId=o.id;v.name="SB"+o.id+" face";v.z1=Math.min(2.0,o.h);o.vpId=v.id;vplanes.push(v);sbSync(o);
+}
 function vpHit(p){const tol=8/effScale();let best=null,bd=tol;
   for(const v of vplanes){const d=distToSeg(p,{x:v.x0,y:v.y0},{x:v.x1,y:v.y1});if(d<bd){bd=d;best=v;}}return best;}
 function vpResOf(id){return (result.vp||[]).find(r=>r.id===id)||null;}
@@ -8269,6 +8332,9 @@ const FURN_PRESETS=[
   // when drawn), painted finish. It shadows like any block and its faces
   // take part in the bounce at their reflectance (Gus 26/11/2026).
   {key:"column", label:"Column (floor to ceiling)", h:null, rho:0.50},
+  // electrical switchboard / DB: typical floor-standing LV board 2.1 m, light
+  // grey powder coat. Gets a vertical calc plane on its front face (A17).
+  {key:"switchboard",label:"Switchboard / DB", h:2.10, rho:0.55},
 ];
 const ROOM_COLORS=["#5ee88a","#4da3ff","#ff8f6b","#e39dff","#ffd24d","#7dd4ff","#ff6b9d","#9dff8f"];
 let nextRoomId=1;
@@ -8503,11 +8569,6 @@ function assessRegion(pts){
   }
   const rw=Math.max(0.01,x1-x0),rh=Math.max(0.01,y1-y0);
   const gx=Math.max(2,Math.round(rw/sp)),gy=Math.max(2,Math.round(rh/sp));
-  const sample=(ax,ay)=>{
-    const ix=Math.min(nx-1,Math.max(0,Math.floor(ax/L*nx)));
-    const iy=Math.min(ny-1,Math.max(0,Math.floor(ay/W*ny)));
-    return grid[iy*nx+ix];
-  };
   const inset=assessInset();
   // The plane this region is assessed on, hoisted: the furniture test needs it
   // per point and it cannot change inside the loop.
@@ -8515,6 +8576,23 @@ function assessRegion(pts){
     if(pts&&pts.length){const r=rooms.find(x=>x.pts===pts);if(r)return roomWp(r);}
     return room.workPlane;
   }());
+  // Nearest engine cell. A point just OUTSIDE a block can fall in an engine cell
+  // whose centre is INSIDE it — a cell the engine leaves at 0 lx because it is
+  // not a measurable position. Reading that 0 drove a whole room's Emin and U0 to
+  // zero (Aura LV room, assessment point 20 mm off a switchboard, 01/12/2026).
+  // So a point outside every block reads the nearest cell that is outside too.
+  const cellIn=(ix,iy)=>obstructions.length&&insideObst((ix+0.5)*L/nx,(iy+0.5)*W/ny,assessWp);
+  const sample=(ax,ay)=>{
+    const ix=Math.min(nx-1,Math.max(0,Math.floor(ax/L*nx)));
+    const iy=Math.min(ny-1,Math.max(0,Math.floor(ay/W*ny)));
+    if(!cellIn(ix,iy))return grid[iy*nx+ix];
+    let best=-1,bd=Infinity;
+    for(let dj=-2;dj<=2;dj++)for(let di=-2;di<=2;di++){
+      const i=ix+di,j=iy+dj;if(i<0||j<0||i>=nx||j>=ny||cellIn(i,j))continue;
+      const d=((i+0.5)*L/nx-ax)**2+((j+0.5)*W/ny-ay)**2;if(d<bd){bd=d;best=j*nx+i;}
+    }
+    return best>=0?grid[best]:grid[iy*nx+ix];
+  };
   let sum=0,min=Infinity,max=0,n=0;
   for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){
     const ax=x0+(i+0.5)*rw/gx, ay=y0+(j+0.5)*rh/gy;
@@ -9909,7 +9987,11 @@ function buildReportPages(){
       }
       g.font=font(8.5);g.fillStyle="#555";
       const vnote="Maintained illuminance ON the vertical face, assessed per AS/NZS 1680.2.1 Table D1 item 9.2 (applies in the plane of the control panel or switchboard; no uniformity criterion is set — U₀ shown for information). "+
-        (room.interRefl?"Direct + inter-reflected; ":"Direct component only; ")+"same photometry, maintenance factor, room walls and furniture shadowing as the horizontal grid.";
+        (room.interRefl?"Direct + inter-reflected; ":"Direct component only; ")+"same photometry, maintenance factor, room walls and furniture shadowing as the horizontal grid."+
+        (()=>{const sb=obstructions.filter(o=>o.kind==="switchboard"&&o.vpId!=null);if(!sb.length)return "";
+          return " Switchboards modelled as solid enclosures that shadow and inter-reflect; face plane 10 mm proud of the front: "+
+            sb.map(o=>{const v=vplanes.find(z=>z.id===o.vpId),f=SB_FINISHES.find(z=>z.key===o.finish);
+              return (v?v.name:"SB"+o.id)+" "+(o.x1-o.x0).toFixed(2)+"×"+(o.y1-o.y0).toFixed(2)+"×"+n2(o.h)+" m, "+(f?f.label:"finish")+" ρ "+(+o.rho).toFixed(2);}).join("; ")+".";})();
       for(const ln of rptWrap(g,vnote,CW)){g.fillText(ln,MG,y);y+=F(11);}
       y+=F(10);
     }

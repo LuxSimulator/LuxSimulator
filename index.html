@@ -9065,10 +9065,26 @@ function build3DScene(){
 function drawScene3D(g,X,Y,BW,BH,scene){
   const {regs,x0,y0,x1,y1,room,wallH}=scene;
   const {grid,nx,ny}=result,L=room.length,W=room.width;
+  // Display sampling: bilinear between engine cell centres (smooth, not blocky),
+  // and a cell whose centre is INSIDE a block (0 lx: not a measurable position)
+  // never contributes — otherwise every block grew a ring of dark-blue squares.
+  const obMask=new Uint8Array(nx*ny);
+  if(obstructions.length)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)
+    if(insideObst((i+0.5)*L/nx,(j+0.5)*W/ny,room.workPlane))obMask[j*nx+i]=1;
   const luxAtW=(wx,wy)=>{
-    const ix=Math.min(nx-1,Math.max(0,Math.floor(wx/L*nx)));
-    const iy=Math.min(ny-1,Math.max(0,Math.floor(wy/W*ny)));
-    return grid[iy*nx+ix];
+    const fx=wx/L*nx-0.5,fy=wy/W*ny-0.5,i0=Math.floor(fx),j0=Math.floor(fy),tx=fx-i0,ty=fy-j0;
+    let s=0,w=0;
+    for(let dj=0;dj<2;dj++)for(let di=0;di<2;di++){
+      const i=Math.min(nx-1,Math.max(0,i0+di)),j=Math.min(ny-1,Math.max(0,j0+dj)),k=j*nx+i;
+      if(obMask[k])continue;
+      const ww=(di?tx:1-tx)*(dj?ty:1-ty)+1e-9;s+=grid[k]*ww;w+=ww;
+    }
+    if(w>0)return s/w;
+    const ix=Math.min(nx-1,Math.max(0,Math.round(fx))),iy=Math.min(ny-1,Math.max(0,Math.round(fy)));
+    let best=grid[iy*nx+ix],bd=Infinity;
+    for(let dj=-3;dj<=3;dj++)for(let di=-3;di<=3;di++){const i=ix+di,j=iy+dj;
+      if(i<0||j<0||i>=nx||j>=ny||obMask[j*nx+i])continue;const d=di*di+dj*dj;if(d<bd){bd=d;best=grid[j*nx+i];}}
+    return best;
   };
   // Colour range: use the robust 98th-percentile bound, for the same reason the 2D
   // heat map does — a single fitting close to the work plane would otherwise take
@@ -9231,7 +9247,9 @@ function drawScene3D(g,X,Y,BW,BH,scene){
                      [P(b.x,b.y,0),P(b.x,b.y,wallH)]);
     }
     // --- floor: work-plane illuminance ---
-    const N=Math.max(10,Math.min(52,Math.round(Math.max(rw,rh)*7)));
+    // ~0.1 m tiles (was up to 52 per side, ~0.25 m here), capped per room so a
+    // large floor plate still turns smoothly.
+    const N=Math.max(10,Math.min(Math.round(Math.max(rw,rh)/0.1),Math.round(Math.sqrt(7000*Math.max(rw,rh)/Math.max(0.01,Math.min(rw,rh))))));
     const SX=rw>=rh?N:Math.max(8,Math.round(N*rw/rh)),SY=rh>rw?N:Math.max(8,Math.round(N*rh/rw));
     const dx=rw/SX,dy=rh/SY;
     // A cell used to be dropped whenever its CENTRE fell outside the polygon, which
@@ -9248,8 +9266,10 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       let nIn=0;
       for(const c of [c0,c1,c2,c3])if(pip(c,pts))nIn++;
       if(!inC&&nIn===0)continue;                       // wholly outside
+      // wholly under a block that stands above the plane: hidden, not drawn
+      if(obstructions.length&&obstructions.some(o=>c0.x>=Math.min(o.x0,o.x1)&&c2.x<=Math.max(o.x0,o.x1)&&c0.y>=Math.min(o.y0,o.y1)&&c2.y<=Math.max(o.y0,o.y1)&&(+o.h||0)>room.workPlane))continue;
       faces.push({
-        d:cx+cy, wall:0,
+        d:cx+cy, wall:0, floor:1,
         q:[P(c0.x,c0.y,0),P(c1.x,c1.y,0),P(c2.x,c2.y,0),P(c3.x,c3.y,0)],
         fill:plot3Dmono?null:shade(luxAtW(inC?cx:(c0.x+c2.x)/2,inC?cy:(c0.y+c2.y)/2)),
         lum:plot3Dmono?[lumFloor(inC?cx:(c0.x+c2.x)/2,inC?cy:(c0.y+c2.y)/2)]:null,
@@ -9298,7 +9318,10 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       else f.gradient=[toneGrey(f.lum[0]),toneGrey(f.lum[1])];
     }
   }
-  faces.sort((a,b)=>(a.d-b.d)||(b.wall-a.wall));
+  // The floor plane goes down FIRST: seen from above, a surface at the lowest
+  // level can never hide anything, and depth-sorting it with the blocks let
+  // floor tiles beside a board paint over the board's base.
+  faces.sort((a,b)=>((b.floor?1:0)-(a.floor?1:0))||(a.d-b.d)||(b.wall-a.wall));
   for(const f of faces){
     const q=f.q;
     if(f.clip){                                             // boundary cell: trim to the room

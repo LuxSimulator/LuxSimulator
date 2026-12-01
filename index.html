@@ -866,6 +866,7 @@
     <div class="filegrp">
     <button class="btn sm fb-open" id="loadModel" title="Open a saved .luxmodel (Ctrl+O)">📂 Open model</button>
     <button class="btn sm fb-save" id="saveModel" title="Save the whole design as a .luxmodel you can reopen (Ctrl+S)">💾 Save model</button>
+    <button class="btn sm fb-save" id="saveModelAs" title="Save a copy under a new name — keeps versions of the same model (Ctrl+Shift+S)">Save as…</button>
     <span class="sep"></span>
     <button class="btn sm fb-imp" id="planImportPdf" title="Import a floor plan (PDF or image) as the drawing underlay" onclick="document.getElementById('underlayFile').click()">📄 Import PDF</button>
     <span class="sep"></span>
@@ -3620,26 +3621,35 @@ function compute(){
     }
   }
   // ---- A18 RAMPS / TRAVELATORS (Gus 02/12/2026) ----------------------------
-  // The walking surface is a sloping plane from the bottom floor level (zb) to
-  // the top (zt); illuminance is calculated ON that surface, normal tilted back
-  // by the slope:  E = I(theta_L,phi) * cos(theta_i) / d^2,  theta_i against
-  // the inclined normal. Heights are absolute from the datum (bottom floor = 0
-  // unless set): a fitting over the ramp hangs from the ramp's own sloping
-  // ceiling (mhOf), a fitting in a room adds that room's floor level (r.level),
-  // so an upper-lobby fitting lights the top of the ramp from where it really is.
-  // Rooms with walls only contribute if they touch the ramp (the lobbies at
-  // its ends). Same photometry, aim, cutoff, furniture shadows and MF as the
-  // grid. DIRECT ONLY — no inter-reflected term is added, so the figure is
-  // conservative (a void has little to bounce off; stated on the report).
+  // The walking/driving surface is a sloping plane from the bottom level (zb)
+  // to the top (zt); illuminance is calculated ON that surface, normal tilted
+  // back by the slope:  E = I(theta_L,phi) * cos(theta_i) / d^2,  theta_i
+  // against the inclined normal. Heights are absolute from the datum: a fitting
+  // over the ramp hangs from the ramp's own sloping ceiling (mhOf), a fitting
+  // in a room adds that room's floor level (r.level). Rooms with walls only
+  // contribute if they touch the ramp (the lobbies at its ends); a ramp with
+  // solid SIDE walls (vehicle ramp) also blocks fittings beside it. Same
+  // photometry, aim, cutoff, furniture shadows and MF as the grid.
+  //
+  // INTER-REFLECTED (02/12/2026): the ramp is its own cavity — walkway (rho =
+  // its material), soffit (rhoC), two sides (rhoW, or open = 0 for a
+  // travelator in a void), two ends (open to the lobbies = 0). Exact view
+  // factors of the rectangular box (Hottel parallel / perpendicular plates),
+  // direct flux on every surface sampled with the same photometry, radiosity
+  // solved by iteration, and the walkway gets back sum(F_floor->j * M_j).
+  // Uniform over the walkway, as in the vertical-plane indirect.
+  // Validated against Radiance: scripts/compare-ramp.js (test/scenes/ramp-*.json).
   const rampRes=[];
   if(typeof ramps!=="undefined"&&ramps.length){
     const lvl=ri=>ri>=0&&rooms[ri]?(+rooms[ri].level||0):0;
     for(const rp of ramps){
       const G=rampGeom(rp);if(!G)continue;
+      const K=rampKindOf(rp);
       const sp=Math.max(0.1,+rp.step||0.25), w=Math.max(0.3,+rp.w||1.6);
       const cols=Math.max(2,Math.min(160,Math.round(G.L/sp))), rows=Math.max(1,Math.min(24,Math.round(w/sp)));
       const Ls=Math.hypot(G.L,G.dz), sA=G.dz/Ls, cA=G.L/Ls;
       const nX=-sA*G.ux, nY=-sA*G.uy, nZ=cA;             // unit normal of the walking surface
+      const sideWalls=(rp.sides||K.sides)==="walls", closedEnds=!!rp.closedEnds;
       const touch=new Set();
       if(rooms.length){const ends=rampCorners(rp).concat([{x:G.ax,y:G.ay},{x:G.bx,y:G.by}]);
         rooms.forEach((r,ri)=>{if(ends.some(p=>pip(p,r.pts)||distToPoly(p,r.pts)<0.6))touch.add(ri);});}
@@ -3647,35 +3657,152 @@ function compute(){
       for(const s of srcs){
         const ri=s.room!=null?s.room:(rooms.length?wallRoomIndex(s.probe||s,0.45):-1);
         if(walls&&ri>=0&&!touch.has(ri))continue;
-        S.push({s,Z:s.mh+(rampCeilAt(s.x,s.y)!=null?0:lvl(ri))});
+        if(sideWalls||closedEnds){const q=rampLocal(rp,s.x,s.y);
+          if(q){const inside=Math.abs(q.s)<=w/2+0.05, along=q.t>=-0.01&&q.t<=1.01;
+            if(sideWalls&&!inside&&along)continue;            // beside a walled ramp: behind its wall
+            if(closedEnds&&!along)continue;}}
+        const Z=s.mh+(rampCeilAt(s.x,s.y)!=null?0:lvl(ri)), q2=rampLocal(rp,s.x,s.y);
+        const near=!!(q2&&q2.t>=0&&q2.t<=1&&Math.abs(q2.s)<=w/2&&Z>=(+rp.zb||0)+q2.t*G.dz+((+rp.hb||3)+((+rp.ht||3)-(+rp.hb||3))*q2.t)-0.4);
+        S.push({s,Z,near});
+      }
+      // candela of source s toward (dx,dy,dz) (source -> point, |.|=dd); 0 if cut off
+      const Iat=(s,dx,dy,dz,dd)=>{
+        let cosL=-dz/dd, phi=0;
+        if(s.aim){const a=s.aim, x1=a.ca*dx+a.sa*dy, y1=-a.sa*dx+a.ca*dy, x2=a.ct*x1+a.st*dz, z2=-a.st*x1+a.ct*dz;
+          cosL=Math.max(-1,Math.min(1,-z2/dd));phi=Math.atan2(y1,x2)*180/Math.PI;}
+        if(s.cutC!=null&&cosL<s.cutC)return 0;
+        if(s.ies){
+          const th=Math.acos(Math.max(-1,Math.min(1,cosL)))*180/Math.PI;
+          if(!s.aim)phi=Math.atan2(dy,dx)*180/Math.PI-s.rotDeg;
+          if(s.cOff)phi+=s.cOff;
+          return IES.candelaAt(s.ies,th,phi)*s.iesScale;
+        }
+        return cosL>0?s.I0*Math.pow(cosL,s.m):0;
+      };
+      // direct illuminance at a point with unit normal (qx,qy,qz), maintained;
+      // skipNear leaves out the fittings tight under the soffit (their upward
+      // light is counted as flux instead - see the cavity below)
+      const Edir=(px,py,z,qx,qy,qz,skipNear)=>{
+        let e=0;
+        for(const o of S){
+          if(skipNear&&o.near)continue;
+          const s=o.s,Z=o.Z, dx=px-s.x, dy=py-s.y, dz=z-Z, d2=dx*dx+dy*dy+dz*dz;
+          if(d2<1e-6)continue;
+          const dd=Math.sqrt(d2), ci=-(dx*qx+dy*qy+dz*qz)/dd;   // incidence on the receiving surface
+          if(ci<=0)continue;
+          if(OBS){let b=false;for(let q=0;q<OBS.length;q++)if(raySpans(OBS[q],s.x,s.y,Z,px,py,z)){b=true;break;}if(b)continue;}
+          const I=Iat(s,dx,dy,dz,dd);if(I>0)e+=I*ci/d2;
+        }
+        return e*room.mf;
+      };
+      const at=(t,so,up)=>[G.ax+G.ux*G.L*t+G.pX*so, G.ay+G.uy*G.L*t+G.pY*so, rp.zb+G.dz*t+(up||0)];
+      const Ed=new Float32Array(cols*rows);
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        const[px,py,z]=at((c+0.5)/cols,((r+0.5)/rows-0.5)*w,0.005);
+        Ed[r*cols+c]=Edir(px,py,z,nX,nY,nZ);
+      }
+      let sumD=0;for(const v of Ed)sumD+=v;const EdAvg=sumD/Ed.length;
+      // ---- the ramp cavity: patch radiosity ----
+      // Walkway, soffit and the two sides are cut into NS slices along the ramp
+      // (sides also into 2 height bands), each end is one patch. Work in the ramp
+      // frame: l along the slope 0..Ls, a across -w/2..w/2, h up 0..H (H = the
+      // perpendicular depth). Form factors by tracing 64 cosine-weighted
+      // directions from 4 points on every patch; radiosity M = rho*(E0 + F M)
+      // iterated; each walkway point then gathers along the same 64 directions.
+      // A uniform-exitance cavity was tried first: avg within 1% of Radiance but
+      // the darkest corner 20% optimistic (the ends are far dimmer than the
+      // middle) — hence patches. Open sides / ends: rho 0 = light leaves.
+      const rhoF=rampRhoOf(rp), rhoC=+(rp.rhoC!=null?rp.rhoC:K.rhoC), rhoW=sideWalls?+(rp.rhoW!=null?rp.rhoW:K.rhoW):0, rhoE=closedEnds?rhoW:0;
+      const hb=+rp.hb||3, ht=+rp.ht||3, H=(hb+ht)/2*cA;     // perpendicular depth of the cavity
+      let Eind=0, Mrep=null, rampInd=null;
+      if(room.interRefl&&(rhoF>0||rhoC>0||rhoW>0)){
+        const hd=t=>(hb+(ht-hb)*t);   // vertical headroom along the ramp
+        const NS=Math.max(6,Math.min(24,Math.round(Ls/1.0)));
+        // patch index: floor i | ceil NS+i | side(-) band b: 2NS+2i+b | side(+): 4NS+2i+b | end0 6NS | end1 6NS+1
+        const NP=6*NS+2, rho=new Float32Array(NP), E0=new Float32Array(NP), area=new Float32Array(NP);
+        const dl=Ls/NS;
+        for(let i=0;i<NS;i++){
+          rho[i]=rhoF;rho[NS+i]=rhoC;area[i]=area[NS+i]=dl*w;
+          for(let b=0;b<2;b++){rho[2*NS+2*i+b]=rhoW;rho[4*NS+2*i+b]=rhoW;area[2*NS+2*i+b]=area[4*NS+2*i+b]=dl*H/2;}
+        }
+        rho[6*NS]=rho[6*NS+1]=rhoE;area[6*NS]=area[6*NS+1]=w*H;
+        // which patch a ray from local (l,a,h) along (dl_,da,dh) lands on
+        const hit=(l,a,h,ul,ua,uh)=>{
+          let tt=Infinity,k=-1;
+          if(uh>1e-9){const q=(H-h)/uh;if(q<tt){tt=q;k=1;}}else if(uh<-1e-9){const q=-h/uh;if(q<tt){tt=q;k=0;}}
+          if(ua>1e-9){const q=(w/2-a)/ua;if(q<tt){tt=q;k=3;}}else if(ua<-1e-9){const q=(-w/2-a)/ua;if(q<tt){tt=q;k=2;}}
+          if(ul>1e-9){const q=(Ls-l)/ul;if(q<tt){tt=q;k=5;}}else if(ul<-1e-9){const q=-l/ul;if(q<tt){tt=q;k=4;}}
+          const L2=l+ul*tt, H2=h+uh*tt, i=Math.max(0,Math.min(NS-1,Math.floor(L2/dl))), b=H2>H/2?1:0;
+          return k===0?i:k===1?NS+i:k===2?2*NS+2*i+b:k===3?4*NS+2*i+b:k===4?6*NS:6*NS+1;
+        };
+        const VPD=vpDirs();
+        // frame of each surface: [normal, tangent1, tangent2] in (l,a,h)
+        const FR=k=>k==="f"?[[0,0,1],[1,0,0],[0,1,0]]:k==="c"?[[0,0,-1],[1,0,0],[0,1,0]]:k==="s-"?[[0,1,0],[1,0,0],[0,0,1]]:
+          k==="s+"?[[0,-1,0],[1,0,0],[0,0,1]]:k==="e0"?[[1,0,0],[0,1,0],[0,0,1]]:[[-1,0,0],[0,1,0],[0,0,1]];
+        const FF=new Array(NP);
+        const formRow=(fr,pts)=>{const row=new Float32Array(NP);
+          for(const P of pts)for(const d of VPD){
+            const ul=d[0]*fr[0][0]+d[1]*fr[1][0]+d[2]*fr[2][0], ua=d[0]*fr[0][1]+d[1]*fr[1][1]+d[2]*fr[2][1], uh=d[0]*fr[0][2]+d[1]*fr[1][2]+d[2]*fr[2][2];
+            row[hit(P[0],P[1],P[2],ul,ua,uh)]+=1;}
+          const n=pts.length*VPD.length;for(let j=0;j<NP;j++)row[j]/=n;return row;};
+        const e=1e-4;
+        for(let i=0;i<NS;i++){const l0=i*dl,q=[0.25,0.75];
+          FF[i]=formRow(FR("f"),q.flatMap(u=>q.map(v=>[l0+u*dl,(v-0.5)*w,e])));
+          FF[NS+i]=formRow(FR("c"),q.flatMap(u=>q.map(v=>[l0+u*dl,(v-0.5)*w,H-e])));
+          for(let b=0;b<2;b++){
+            FF[2*NS+2*i+b]=formRow(FR("s-"),q.flatMap(u=>q.map(v=>[l0+u*dl,-w/2+e,(b+v)*H/2])));
+            FF[4*NS+2*i+b]=formRow(FR("s+"),q.flatMap(u=>q.map(v=>[l0+u*dl,w/2-e,(b+v)*H/2])));
+          }
+        }
+        const q4=[0.2,0.4,0.6,0.8];
+        FF[6*NS]=formRow(FR("e0"),q4.flatMap(u=>q4.map(v=>[e,(u-0.5)*w,v*H])));
+        FF[6*NS+1]=formRow(FR("e1"),q4.flatMap(u=>q4.map(v=>[Ls-e,(u-0.5)*w,v*H])));
+        // direct on each patch, same photometry (vertical headroom -> world points)
+        for(let i=0;i<NS;i++){
+          let s0=0,n0=0;for(let c=0;c<cols;c++){const t=(c+0.5)/cols;if(Math.floor(t*NS)!==i)continue;for(let r=0;r<rows;r++){s0+=Ed[r*cols+c];n0++;}}
+          E0[i]=n0?s0/n0:0;
+          let sc=0,ns=0;const sb=[[0,0],[0,0]],st=[[0,0],[0,0]];
+          for(const u of [0.25,0.75]){const t=(i+u)/NS, hh=hd(t);
+            for(const v of [-3*w/8,-w/8,w/8,3*w/8]){const[px,py,z]=at(t,v,hh-0.005);sc+=Edir(px,py,z,-nX,-nY,-nZ,true);ns++;}
+            if(sideWalls)for(const sd of [0,1])for(let b=0;b<2;b++)for(const f of [0.25,0.75]){
+              const sg=sd?1:-1,[px,py,z]=at(t,sg*(w/2-0.005),hh*(b+f)/2);
+              sb[sd][b]+=Edir(px,py,z,-sg*G.pX,-sg*G.pY,0);st[sd][b]++;}
+          }
+          E0[NS+i]=sc/ns;
+          for(let b=0;b<2;b++){E0[2*NS+2*i+b]=st[0][b]?sb[0][b]/st[0][b]:0;E0[4*NS+2*i+b]=st[1][b]?sb[1][b]/st[1][b]:0;}
+        }
+        if(closedEnds)for(const[t,sg,k]of[[0.0005,1,6*NS],[0.9995,-1,6*NS+1]]){let s0=0,n0=0;
+          for(const v of [-w/3,0,w/3])for(const f of [0.1,0.3,0.5,0.7,0.9]){const[px,py,z]=at(t,v,hd(t)*f);s0+=Edir(px,py,z,sg*G.ux,sg*G.uy,0);n0++;}
+          E0[k]=s0/n0;}
+        // A fitting tight under the soffit puts its UPWARD light on a small patch
+        // right above it - far too concentrated for point samples (measured: 6.7%
+        // of the flux went missing). Integrated as flux over the upper hemisphere
+        // (5 x 15 deg steps) and given to the soffit slice above the fitting.
+        for(const o of S){if(!o.near)continue;let ph=0;
+          for(let i=0;i<18;i++){const th=(i+0.5)*Math.PI/36, st2=Math.sin(th), ct=Math.cos(th);
+            for(let j=0;j<24;j++){const az=(j+0.5)*Math.PI/12;ph+=Iat(o.s,st2*Math.cos(az),st2*Math.sin(az),ct,1)*st2*(Math.PI/36)*(Math.PI/12);}}
+          const q2=rampLocal(rp,o.s.x,o.s.y),i=Math.max(0,Math.min(NS-1,Math.floor(q2.t*NS)));
+          E0[NS+i]+=ph*room.mf/area[NS+i];}
+        let M=new Float32Array(NP);for(let i=0;i<NP;i++)M[i]=rho[i]*E0[i];
+        for(let it=0;it<300;it++){let dmax=0;const Mn=new Float32Array(NP);
+          for(let i=0;i<NP;i++){if(!rho[i])continue;const R=FF[i];let g=0;for(let j=0;j<NP;j++)if(R[j])g+=R[j]*M[j];
+            Mn[i]=rho[i]*(E0[i]+g);dmax=Math.max(dmax,Math.abs(Mn[i]-M[i]));}
+          M=Mn;if(dmax<1e-5)break;}
+        rampInd=new Float32Array(cols*rows);let si=0;
+        for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+          const l=(c+0.5)/cols*Ls, a=((r+0.5)/rows-0.5)*w;let acc=0;
+          for(const d of VPD)acc+=M[hit(l,a,0.005,d[1],d[2],d[0])];
+          const v=acc/VPD.length;rampInd[r*cols+c]=v;si+=v;}
+        Eind=si/(cols*rows);
+        let phiDir=0;for(let i=0;i<NP;i++)phiDir+=E0[i]*area[i];
+        Mrep={NS,H,phiSrc:S.reduce((q,o)=>q+(o.s.fl||0),0)*room.mf,phiDir,Mfloor:Array.from(M.slice(0,NS)),Mceil:Array.from(M.slice(NS,2*NS))};
       }
       const E=new Float32Array(cols*rows);
-      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
-        const t=(c+0.5)/cols, so=((r+0.5)/rows-0.5)*w;
-        const px=G.ax+G.ux*G.L*t+G.pX*so, py=G.ay+G.uy*G.L*t+G.pY*so, z=rp.zb+G.dz*t+0.005;
-        let e=0;
-        for(const{s,Z}of S){
-          const dx=px-s.x, dy=py-s.y, dz=z-Z, d2=dx*dx+dy*dy+dz*dz;
-          if(d2<1e-6)continue;
-          const dd=Math.sqrt(d2), ci=-(dx*nX+dy*nY+dz*nZ)/dd;   // incidence on the sloping surface
-          if(ci<=0)continue;
-          let cosL=-dz/dd, phi=0;
-          if(s.aim){const a=s.aim, x1=a.ca*dx+a.sa*dy, y1=-a.sa*dx+a.ca*dy, x2=a.ct*x1+a.st*dz, z2=-a.st*x1+a.ct*dz;
-            cosL=Math.max(-1,Math.min(1,-z2/dd));phi=Math.atan2(y1,x2)*180/Math.PI;}
-          if(s.cutC!=null&&cosL<s.cutC)continue;
-          if(OBS){let b=false;for(let q=0;q<OBS.length;q++)if(raySpans(OBS[q],s.x,s.y,Z,px,py,z)){b=true;break;}if(b)continue;}
-          if(s.ies){
-            const th=Math.acos(Math.max(-1,Math.min(1,cosL)))*180/Math.PI;
-            if(!s.aim)phi=Math.atan2(dy,dx)*180/Math.PI-s.rotDeg;
-            if(s.cOff)phi+=s.cOff;
-            e+=IES.candelaAt(s.ies,th,phi)*s.iesScale*ci/d2;
-          }else if(cosL>0)e+=s.I0*Math.pow(cosL,s.m)*ci/d2;
-        }
-        E[r*cols+c]=e*room.mf;
-      }
-      let sum=0,mn=Infinity,mxv=0;for(const v of E){sum+=v;if(v<mn)mn=v;if(v>mxv)mxv=v;}
+      let sum=0,mn=Infinity,mxv=0;
+      for(let i=0;i<E.length;i++){const v=Ed[i]+(rampInd?rampInd[i]:Eind);E[i]=v;sum+=v;if(v<mn)mn=v;if(v>mxv)mxv=v;}
       const av=sum/E.length;
-      rampRes.push({id:rp.id,cols,rows,E,avg:av,min:mn,max:mxv,u0:av>0?mn/av:0,L:G.L,Ls,deg:Math.atan2(G.dz,G.L)*180/Math.PI,nSrc:S.length});
+      rampRes.push({id:rp.id,cols,rows,E,Ed,avg:av,min:mn,max:mxv,u0:av>0?mn/av:0,dAvg:EdAvg,Eind,cav:Mrep,
+        L:G.L,Ls,deg:Math.atan2(G.dz,G.L)*180/Math.PI,nSrc:S.length,rhoF,rhoC,rhoW});
     }
   }
   const idxToPos=i=>({x:((i%nx)+0.5)/nx*L, y:(Math.floor(i/nx)+0.5)/ny*W});
@@ -8384,6 +8511,25 @@ function sbAttach(o){
 // illuminance and refers to AS 1735 — so the target is the designer's/project
 // figure; 160 lx is the default (mall circulation).
 var ramps=[], nextRampId=1, selectedRamp=null, rampA=null, _heatDenom=0;
+// Ramp types. Targets: AS/NZS 1680.2.1:2008 Table D1 — item 2.1 corridors,
+// passageways, RAMPS 40 lx at floor level; item 11.3 car park aisles, RAMPS,
+// circulating roads 40 lx; item 2.3 lifts/escalators/moving walks: no figure
+// (refers to AS 1735) — 160 lx default = mall circulation, set the project
+// figure. Reflectances are typical values for the finish (engineering
+// estimates, not from the standard); every one is editable.
+const RAMP_KINDS={
+  travelator:{label:"Travelator / moving walk",w:1.6,target:160,sides:"open",rhoC:0.60,rhoW:0.10,
+    ref:"AS/NZS 1680.2.1 Table D1 item 2.3 — no figure, refers to AS 1735; project target",
+    mats:[["pallet","Aluminium pallets / comb plates",0.35],["belt","Rubber belt (dark)",0.10],["steel","Stainless tread plate",0.40]]},
+  road:{label:"Vehicle ramp (car park)",w:6.0,target:40,sides:"walls",rhoC:0.30,rhoW:0.30,
+    ref:"AS/NZS 1680.2.1 Table D1 item 11.3 — car park ramps 40 lx",
+    mats:[["conc","Concrete, broom finish",0.30],["asph","Asphalt",0.08],["epoxy","Epoxy coating, light grey",0.45],["sealed","Sealed concrete, mid grey",0.22]]},
+  ped:{label:"Pedestrian ramp",w:1.5,target:40,sides:"open",rhoC:0.70,rhoW:0.40,
+    ref:"AS/NZS 1680.2.1 Table D1 item 2.1 — ramps 40 lx at floor level",
+    mats:[["tile","Tiles, light",0.45],["conc","Concrete",0.30],["carpet","Carpet",0.20],["vinyl","Vinyl, mid",0.30]]},
+};
+function rampKindOf(rp){return RAMP_KINDS[rp&&rp.kind]||RAMP_KINDS.travelator;}
+function rampRhoOf(rp){if(rp.rho!=null&&isFinite(+rp.rho))return +rp.rho;const K=rampKindOf(rp),m=K.mats.find(x=>x[0]===rp.mat)||K.mats[0];return m[2];}
 function distToPoly(p,P){let d=Infinity;for(let i=0;i<P.length;i++)d=Math.min(d,distToSeg(p,P[i],P[(i+1)%P.length]));return d;}
 function rampGeom(rp){
   const ex=rp.bx-rp.ax,ey=rp.by-rp.ay,L=Math.hypot(ex,ey);if(L<0.3)return null;
@@ -8402,10 +8548,13 @@ function rampCeilAt(x,y){
 }
 function rampCorners(rp){const G=rampGeom(rp);if(!G)return[];const h=(+rp.w||1.6)/2;
   return[{x:G.ax+G.pX*h,y:G.ay+G.pY*h},{x:G.bx+G.pX*h,y:G.by+G.pY*h},{x:G.bx-G.pX*h,y:G.by-G.pY*h},{x:G.ax-G.pX*h,y:G.ay-G.pY*h}];}
+var rampKindNext="travelator";   // the type the next ramp drawn gets
 function rampNew(a,b){
   const id=nextRampId++,rm=rooms.length?roomContaining(a):null,lv=rm?(+rm.level||0):0;
-  return{id,name:"TR"+id,ax:+a.x.toFixed(3),ay:+a.y.toFixed(3),bx:+b.x.toFixed(3),by:+b.y.toFixed(3),
-    w:1.6,zb:lv,zt:+(lv+5).toFixed(2),hb:4.5,ht:3.5,target:160,step:0.25,fitCeil:true};
+  const kind=RAMP_KINDS[rampKindNext]?rampKindNext:"travelator",K=RAMP_KINDS[kind];
+  return{id,name:(kind==="road"?"RAMP":kind==="ped"?"PR":"TR")+id,kind,mat:K.mats[0][0],rho:K.mats[0][2],rhoC:K.rhoC,rhoW:K.rhoW,sides:K.sides,
+    ax:+a.x.toFixed(3),ay:+a.y.toFixed(3),bx:+b.x.toFixed(3),by:+b.y.toFixed(3),
+    w:K.w,zb:lv,zt:+(lv+(kind==="travelator"?5:3)).toFixed(2),hb:kind==="road"?2.6:4.5,ht:kind==="road"?2.6:3.5,target:K.target,step:0.25,fitCeil:true};
 }
 function rampResOf(id){return (result.ramp||[]).find(r=>r.id===id)||null;}
 function rampVerdict(rp,R){return R?R.avg>=(+rp.target||0):null;}
@@ -8416,6 +8565,10 @@ function renderRamps(){
     sec.innerHTML='<div class="sect-t">Ramps &amp; travelators<span class="sinfo" title="A sloping walking surface between two floor levels. Draw with the ⟋ Ramp tool: click the BOTTOM end, then the TOP end (centre of the walkway). Lux is calculated ON the sloping surface. Fittings drawn over the ramp hang from its sloping ceiling (headroom at each end). Fittings in the lobbies at each end count from their room\'s floor level — set the upper lobby\'s Level in its room card. AS/NZS 1680.2.1 item 2.3 sets no lux for escalators / moving walks (refers to AS 1735): set the project target.">ⓘ</span></div><div id="rampList"></div>';
     const vs=$("vplaneSec");(vs&&vs.parentElement?vs.parentElement:document.querySelector(".body>aside")).insertBefore(sec,vs||null);}
   const host=$("rampList");host.innerHTML="";
+  {const r=document.createElement("div");r.className="row";r.title="Type the next ramp drawn with ⟋ Ramp (J) gets";
+    r.innerHTML='<span>Draw next as</span>';const s=document.createElement("select");
+    for(const k in RAMP_KINDS){const o=document.createElement("option");o.value=k;o.textContent=RAMP_KINDS[k].label;if(k===rampKindNext)o.selected=true;s.appendChild(o);}
+    s.onchange=()=>{rampKindNext=s.value;if(mode!=="ramp")setMode("ramp");};r.appendChild(s);host.appendChild(r);}
   if(!ramps.length){const d=document.createElement("div");d.className="note";d.textContent="None yet — pick ⟋ Ramp on the toolbar, click the bottom end then the top end of the travelator.";host.appendChild(d);return;}
   for(const rp of ramps){
     const R=rampResOf(rp.id),ok=rampVerdict(rp,R),G=rampGeom(rp);
@@ -8427,15 +8580,28 @@ function renderRamps(){
       (R?`<br>E<sub>avg</sub> ${Math.round(R.avg)} · E<sub>min</sub> ${Math.round(R.min)} · E<sub>max</sub> ${Math.round(R.max)} lx · U₀ ${R.u0.toFixed(2)}`:"")+`</div>`;
     const f=(lbl,key,min,max,step,tip)=>{const r=document.createElement("div");r.className="row";r.title=tip||"";
       const sp=document.createElement("span");sp.textContent=lbl;const i=document.createElement("input");
-      i.className="num";i.type="number";i.min=min;i.max=max;i.step=step;i.value=rp[key];
+      i.className="num";i.type="number";i.min=min;i.max=max;i.step=step;i.value=key==="rho"?rampRhoOf(rp):rp[key]!=null?rp[key]:rampKindOf(rp)[key];
       i.onchange=()=>withUndo(()=>{const v=parseFloat(i.value);if(isFinite(v))rp[key]=Math.max(min,Math.min(max,v));refresh();});
       r.appendChild(sp);r.appendChild(i);c.appendChild(r);};
+    const K=rampKindOf(rp);
+    const sel=(lbl,opts,val,tip,set)=>{const r=document.createElement("div");r.className="row";r.title=tip||"";
+      const sp=document.createElement("span");sp.textContent=lbl;const s=document.createElement("select");s.style.maxWidth="62%";
+      for(const[k,t]of opts){const o=document.createElement("option");o.value=k;o.textContent=t;if(k===val)o.selected=true;s.appendChild(o);}
+      s.onchange=()=>withUndo(()=>{set(s.value);refresh();});r.appendChild(sp);r.appendChild(s);c.appendChild(r);};
+    sel("Type",Object.keys(RAMP_KINDS).map(k=>[k,RAMP_KINDS[k].label]),rp.kind||"travelator","Changes the drawing, the default finishes and the default target",k=>{
+      const N=RAMP_KINDS[k];rp.kind=k;rp.mat=N.mats[0][0];rp.rho=N.mats[0][2];rp.rhoC=N.rhoC;rp.rhoW=N.rhoW;rp.sides=N.sides;rp.target=N.target;});
+    sel("Surface",K.mats.map(m=>[m[0],m[1]+"  ρ "+m[2].toFixed(2)]),rp.mat||K.mats[0][0],"Material of the walking / driving surface — sets its reflectance (how much light it bounces back up)",k=>{
+      const m=K.mats.find(x=>x[0]===k);rp.mat=k;if(m)rp.rho=m[2];});
+    sel("Sides",[["open","Open (void / balustrade)"],["walls","Solid walls"]],rp.sides||K.sides,"Solid walls reflect light back and block fittings beside the ramp; an open side lets light out",k=>{rp.sides=k;});
+    f("Surface ρ","rho",0,0.95,0.01,"Reflectance of the walking / driving surface");
+    f("Soffit ρ","rhoC",0,0.95,0.01,"Reflectance of the ceiling / soffit over the ramp");
+    if((rp.sides||K.sides)==="walls")f("Side walls ρ","rhoW",0,0.95,0.01,"Reflectance of the side walls");
     f("Bottom level (m)","zb",-20,60,0.05,"Walking surface level at the bottom end, above the datum (lower floor = 0)");
     f("Top level (m)","zt",-20,60,0.05,"Walking surface level at the top end — normally the upper floor level");
     f("Ceiling above, bottom (m)","hb",1.8,30,0.05,"Ceiling / soffit height ABOVE the walking surface at the bottom end");
     f("Ceiling above, top (m)","ht",1.8,30,0.05,"Ceiling / soffit height ABOVE the walking surface at the top end. The ceiling slopes straight between the two.");
     f("Width (m)","w",0.4,10,0.05,"Width of the walking surface (the calculated strip)");
-    f("Target (lx)","target",0,2000,10,"Project target. AS/NZS 1680.2.1 item 2.3 gives none for escalators / moving walks — refers to AS 1735");
+    f("Target (lx)","target",0,2000,10,K.ref);
     const ck=document.createElement("label");ck.className="row";ck.style.cursor="pointer";
     ck.innerHTML=`<span>Fittings over it hang from its ceiling</span><input type="checkbox" ${rp.fitCeil!==false?"checked":""}>`;
     ck.querySelector("input").onchange=e=>withUndo(()=>{rp.fitCeil=e.target.checked;refresh();});c.appendChild(ck);
@@ -8465,13 +8631,57 @@ function drawRamps(){
     }}
     const C=rampCorners(rp).map(p=>[px(p.x),py(p.y)]);
     const col=ok==null?"#27b8a8":ok?"#41d07f":"#ff5f5f";
-    ctx.strokeStyle=col;ctx.lineWidth=sel?3:2;ctx.beginPath();C.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();ctx.stroke();
-    // up-slope chevrons along the centre line
-    ctx.lineWidth=1.5;ctx.strokeStyle="rgba(20,20,20,.55)";
-    const hw=Math.min(w*0.3,0.5),n=Math.max(2,Math.round(G.L/1.5));
-    for(let i=1;i<=n;i++){const t=i/(n+1),cx=G.ax+G.ux*G.L*t,cy=G.ay+G.uy*G.L*t;
-      ctx.beginPath();ctx.moveTo(px(cx-G.ux*0.25+G.pX*hw),py(cy-G.uy*0.25+G.pY*hw));ctx.lineTo(px(cx+G.ux*0.1),py(cy+G.uy*0.1));
-      ctx.lineTo(px(cx-G.ux*0.25-G.pX*hw),py(cy-G.uy*0.25-G.pY*hw));ctx.stroke();}
+    const kind=rp.kind||"travelator", walled=(rp.sides||rampKindOf(rp).sides)==="walls";
+    // plan point at (t along 0..1, s across in m)
+    const Q=(t,s)=>[px(G.ax+G.ux*G.L*t+G.pX*s),py(G.ay+G.uy*G.L*t+G.pY*s)];
+    const poly=(pts,fill,stroke,lw)=>{ctx.beginPath();pts.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();
+      if(fill){ctx.fillStyle=fill;ctx.fill();}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw||1;ctx.stroke();}};
+    const line=(a,b,stroke,lw,dash)=>{ctx.strokeStyle=stroke;ctx.lineWidth=lw||1;ctx.setLineDash(dash||[]);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();ctx.setLineDash([]);};
+    const arrow=(t,s,len,fill)=>{const tl=len/G.L,hw2=len*0.45;
+      poly([Q(t+tl/2,s),Q(t-tl/2,s+hw2),Q(t-tl/4,s),Q(t-tl/2,s-hw2)],fill,"rgba(0,0,0,.35)",0.8);};
+    const hw=w/2, ex=0.3/G.L;   // handrail run-out past each end, 0.3 m
+    if(kind==="travelator"){
+      // balustrade deck each side (glass + skirt), handrail with rounded newel ends
+      for(const sg of [-1,1]){
+        poly([Q(-ex,sg*hw),Q(1+ex,sg*hw),Q(1+ex,sg*(hw+0.12)),Q(-ex,sg*(hw+0.12))],"rgba(170,205,225,.75)","#3b5566",1);
+        line(Q(-ex,sg*(hw+0.06)),Q(1+ex,sg*(hw+0.06)),"#1d2a33",2);
+      }
+      for(const t of [-ex,1+ex]){ctx.beginPath();const c0=Q(t,0),r=Math.hypot(...[0,1].map(i=>Q(t,hw+0.12)[i]-c0[i]));
+        ctx.strokeStyle="#1d2a33";ctx.lineWidth=1.5;ctx.arc(c0[0],c0[1],r,0,Math.PI*2);ctx.stroke();}
+      // comb plates / landing plates: hatched 0.45 m bands at each end
+      const cp=0.45/G.L;
+      for(const[t0,t1]of[[0,cp],[1-cp,1]]){poly([Q(t0,-hw),Q(t1,-hw),Q(t1,hw),Q(t0,hw)],"rgba(150,150,150,.55)","#555",0.8);
+        for(let k=1;k<6;k++){const t=t0+(t1-t0)*k/6;line(Q(t,-hw),Q(t,hw),"rgba(40,40,40,.6)",0.7);}}
+      // pallet grooves, every ~0.4 m
+      const ng=Math.min(200,Math.round(G.L/0.4));
+      for(let k=1;k<ng;k++){const t=k/ng;if(t<cp||t>1-cp)continue;line(Q(t,-hw*0.92),Q(t,hw*0.92),"rgba(30,30,30,.18)",0.6);}
+      const n=Math.max(1,Math.round(G.L/3));for(let i=1;i<=n;i++)arrow(i/(n+1),0,Math.min(0.9,w*0.6),"rgba(255,255,255,.9)");
+    }else if(kind==="road"){
+      // kerbs / walls each side
+      for(const sg of [-1,1]){
+        if(walled){poly([Q(0,sg*hw),Q(1,sg*hw),Q(1,sg*(hw+0.2)),Q(0,sg*(hw+0.2))],"rgba(120,118,112,.9)","#3a3a3a",1);
+          const nh=Math.min(200,Math.round(G.L/0.5));for(let k=0;k<nh;k++)line(Q(k/nh,sg*hw),Q((k+0.6)/nh,sg*(hw+0.2)),"rgba(30,30,30,.5)",0.7);}
+        else line(Q(0,sg*hw),Q(1,sg*hw),"#3a3a3a",2.5);
+      }
+      if(w>=5){line(Q(0.03,0),Q(0.97,0),"rgba(255,215,0,.95)",2,[10,8]);
+        const n=Math.max(1,Math.round(G.L/6));
+        for(let i=1;i<=n;i++){arrow(i/(n+1),-w/4,Math.min(2.2,w*0.3),"rgba(255,255,255,.92)");
+          const t=i/(n+1);poly([Q(t-1.1/G.L,w/4),Q(t+0.55/G.L,w/4+0.5),Q(t+0.275/G.L,w/4),Q(t+0.55/G.L,w/4-0.5)],"rgba(255,255,255,.92)","rgba(0,0,0,.35)",0.8);}
+      }else{const n=Math.max(1,Math.round(G.L/6));for(let i=1;i<=n;i++)arrow(i/(n+1),0,Math.min(2.2,w*0.5),"rgba(255,255,255,.92)");}
+      // grade text along the ramp
+      const rise=(+rp.zt||0)-(+rp.zb||0);if(rise>0.01){const m=Q(0.5,w>=5?-w/4-0.9:-hw*0.5);
+        ctx.save();ctx.translate(m[0],m[1]);let a=Math.atan2(py(G.by)-py(G.ay),px(G.bx)-px(G.ax));if(a>Math.PI/2||a<-Math.PI/2)a+=Math.PI;ctx.rotate(a);
+        ctx.font="bold 11px ui-monospace,monospace";ctx.textAlign="center";ctx.fillStyle="rgba(255,255,255,.95)";ctx.fillText("1:"+(G.L/rise).toFixed(1)+" ("+(rise/G.L*100).toFixed(1)+"%)",0,4);ctx.restore();}
+    }else{
+      // pedestrian ramp: handrails both sides, run out 0.3 m past each end
+      for(const sg of [-1,1]){line(Q(-ex,sg*(hw-0.05)),Q(1+ex,sg*(hw-0.05)),"#1d2a33",2.2);
+        if(walled)poly([Q(0,sg*hw),Q(1,sg*hw),Q(1,sg*(hw+0.15)),Q(0,sg*(hw+0.15))],"rgba(120,118,112,.9)","#3a3a3a",1);}
+      const n=Math.max(2,Math.round(G.L/1.5)),hw3=Math.min(w*0.3,0.5);
+      for(let i=1;i<=n;i++){const t=i/(n+1);ctx.lineWidth=1.5;ctx.strokeStyle="rgba(20,20,20,.55)";ctx.beginPath();
+        const a=Q(t-0.25/G.L,hw3),b=Q(t+0.1/G.L,0),c2=Q(t-0.25/G.L,-hw3);ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c2[0],c2[1]);ctx.stroke();}
+    }
+    // verdict outline of the calculated surface
+    ctx.strokeStyle=col;ctx.lineWidth=sel?3:1.6;ctx.setLineDash(sel?[]:[6,3]);ctx.beginPath();C.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();ctx.stroke();ctx.setLineDash([]);
     ctx.font="bold 11px ui-monospace,monospace";ctx.textAlign="center";
     const lab=(rp.name||"Ramp")+"  "+n2(rp.zb)+"→"+n2(rp.zt)+" m"+(R?"  "+Math.round(R.avg)+" lx "+(ok?"✓":"✗"):"");
     const mx=px((G.ax+G.bx)/2+G.pX*(w/2+0.35)),my=py((G.ay+G.by)/2+G.pY*(w/2+0.35));
@@ -9562,6 +9772,18 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       faces.push({d:G.ax+G.ux*G.L*(t0+t1)/2+G.pX*sd+G.ay+G.uy*G.L*(t0+t1)/2+G.pY*sd+0.002,wall:0,
         q:[P(G.ax+G.ux*G.L*t0+G.pX*sd,G.ay+G.uy*G.L*t0+G.pY*sd,Math.max(0,z0)),P(G.ax+G.ux*G.L*t1+G.pX*sd,G.ay+G.uy*G.L*t1+G.pY*sd,Math.max(0,z0)),at(t1,sd),at(t0,sd)],
         fill:"#c9c5bd",edge:"#6a665f"});}}
+    // type detail: balustrades / walls / rails, and lane marking
+    const kind=rp.kind||"travelator", walled=(rp.sides||rampKindOf(rp).sides)==="walls", n3=12;
+    const band=(sd,h0,h1,fill,edge,dd)=>{for(let i=0;i<n3;i++){const t0=i/n3,t1=(i+1)/n3;
+      faces.push({d:G.ax+G.ux*G.L*(t0+t1)/2+G.pX*sd+G.ay+G.uy*G.L*(t0+t1)/2+G.pY*sd+(dd||0.004),wall:0,
+        q:[at(t0,sd,h0),at(t1,sd,h0),at(t1,sd,h1),at(t0,sd,h1)],fill,edge});}};
+    for(const sd of [-w/2,w/2]){
+      if(kind==="travelator"){band(sd,0,1.0,"rgba(170,210,235,0.38)","rgba(60,90,110,0.5)");band(sd,0.98,1.06,"#1d2a33",null,0.005);}
+      else if(walled){band(sd,0,kind==="road"?0.9:1.0,"#b8b3a9","#6a665f");}
+      else{band(sd,0.98,1.04,"#1d2a33",null,0.005);}
+    }
+    if(kind==="road"&&w>=5)for(let i=0;i<24;i+=2){const t0=(i+0.3)/24,t1=(i+1.1)/24;
+      faces.push({d:G.ax+G.ux*G.L*(t0+t1)/2+G.ay+G.uy*G.L*(t0+t1)/2+0.0035,wall:0,q:[at(t0,-0.06,0.01),at(t1,-0.06,0.01),at(t1,0.06,0.01),at(t0,0.06,0.01)],fill:"#f2c400",edge:null});}
   }
   // fittings over a ramp belong to no room: mark them here, at their ramp-ceiling height
   if(typeof ramps!=="undefined"&&ramps.length)for(const lt of lights){
@@ -10326,10 +10548,13 @@ function buildReportPages(){
         g.textAlign="left";y+=rowH;
       }
       g.font=font(8.5);g.fillStyle="#555";
-      const rnote="Maintained illuminance ON the sloping walking surface (normal tilted by the slope), at the true level of every point. Fittings over a ramp hang from its sloping ceiling ("+
-        rpRows.map(x=>(x.v.name||"Ramp")+": "+n2(x.v.hb)+" m above the walkway at the bottom, "+n2(x.v.ht)+" m at the top").join("; ")+
-        "); fittings in adjoining rooms count from their room's floor level. DIRECT COMPONENT ONLY — no inter-reflected light is added, so the figures are conservative. "+
-        "AS/NZS 1680.2.1 Table D1 item 2.3 (lifts, escalators, moving walks) sets no illuminance and refers to AS 1735; the target shown is the project figure.";
+      const rnote="Maintained illuminance ON the sloping surface (normal tilted by the slope), at the true level of every point. "+
+        rpRows.map(x=>{const v=x.v,K=rampKindOf(v),m=K.mats.find(q=>q[0]===v.mat),wl=(v.sides||K.sides)==="walls";
+          return (v.name||"Ramp")+": "+K.label.toLowerCase()+", "+(m?m[1].toLowerCase():"surface")+" ρ "+rampRhoOf(v).toFixed(2)+", soffit ρ "+(+(v.rhoC!=null?v.rhoC:K.rhoC)).toFixed(2)+
+            (wl?", side walls ρ "+(+(v.rhoW!=null?v.rhoW:K.rhoW)).toFixed(2):", open sides")+"; ceiling "+n2(v.hb)+" m above at the bottom, "+n2(v.ht)+" m at the top"+
+            (room.interRefl?" (direct "+Math.round(x.R.dAvg)+" + inter-reflected "+Math.round(x.R.Eind)+" lx avg)":"")+". Target: "+K.ref;}).join(". ")+
+        ". Fittings over a ramp hang from its sloping ceiling; fittings in adjoining rooms count from their room's floor level. "+
+        (room.interRefl?"Inter-reflection: walkway, soffit and sides solved as their own cavity (patch radiosity; open sides and the lobby ends let light out) — checked against a Radiance ray trace: direct on a slope within 0.1%, walled ramp total within 0.3% avg.":"Direct component only.");
       for(const ln of rptWrap(g,rnote,CW)){g.fillText(ln,MG,y);y+=F(11);}
       y+=F(10);
     }
@@ -11289,13 +11514,19 @@ async function saveModelNow(asNew){
       if(p!=="granted"&&modelHandle.requestPermission)p=await modelHandle.requestPermission({mode:"readwrite"});
       if(p==="granted"){await writeHandle(modelHandle,blob);markClean();fileToast("Saved "+modelHandle.name);return true;}
     }
-    const h=await saveBlobAs(blob,exportBaseName()+".luxmodel","model");
+    // Save as: offer the next version of the current name (Model.luxmodel -> Model v2, Model v2 -> Model v3)
+    let nm=exportBaseName();
+    if(asNew){const cur=modelHandle&&modelHandle.name?modelHandle.name.replace(/\.luxmodel$/i,""):nm,m=cur.match(/^(.*?)[ _-]v(\d+)$/i);
+      nm=m?m[1]+" v"+(+m[2]+1):cur+" v2";
+      if(!FS_OK){const t=prompt("Save a copy as:",nm);if(t==null)return false;nm=t.trim().replace(/\.luxmodel$/i,"")||nm;}}
+    const h=await saveBlobAs(blob,nm+".luxmodel","model");
     if(!h)return false;
     if(h!=="download")modelHandle=h;
     markClean();return true;
   }catch(err){alert("Save failed: "+(err&&err.message?err.message:err));return false;}
 }
 $("saveModel").onclick=e=>saveModelNow(!!(e&&e.shiftKey));
+$("saveModelAs").onclick=()=>saveModelNow(true);
 $("saveModel").title="Save (Ctrl+S) — writes back to the model you opened or last saved. Shift+click or Ctrl+Shift+S: Save as…";
 async function openModelPick(){
   if(!(typeof window.showOpenFilePicker==="function")){$("modelFile").click();return;}

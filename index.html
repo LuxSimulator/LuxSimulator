@@ -2514,7 +2514,23 @@ function u0Target(r){
 function roomVerdict(r,rl,tg){
   if(!rl||!rl.cells)return{pass:null,why:""};
   const okL=rl.avg>=tg, okU=u0Check(r,rl).ok!==false;
-  return{pass:okL&&okU,okL,okU,why:okL&&okU?"":!okL&&!okU?"lux + U0":!okL?"lux":"U0"};
+  // A switchboard / panel face standing in the room is part of the room's
+  // compliance (AS/NZS 1680.2.1 item 9.2): one face below target fails the room.
+  const vps=roomVplanes(r), okV=vps.every(x=>x.ok!==false);
+  const why=[!okL&&"lux",!okU&&"U0",!okV&&"DB face"].filter(Boolean).join(" + ");
+  return{pass:okL&&okU&&okV,okL,okU,okV,vps,why};
+}
+// The vertical planes (switchboard faces) whose front sits in room r, with results.
+function roomVplanes(r){
+  if(typeof vplanes==="undefined"||!vplanes.length||!r||!r.pts)return [];
+  const out=[];
+  for(const v of vplanes){
+    const ex=v.x1-v.x0,ey=v.y1-v.y0,l=Math.hypot(ex,ey)||1,s=v.side<0?-1:1;
+    const m={x:(v.x0+v.x1)/2+(-ey/l)*s*0.05,y:(v.y0+v.y1)/2+(ex/l)*s*0.05};
+    if(!pip(m,r.pts))continue;
+    const R=vpResOf(v.id);out.push({v,R,ok:R?vpVerdict(v,R):null});
+  }
+  return out;
 }
 // Achieved uniformity against u0Target, as one line of text plus a verdict
 // (ok:null = no requirement applies). rl = roomAvgLux(r).
@@ -6225,6 +6241,8 @@ function roomSummaryEl(r){
   h+=st("PLANE",`${n2(roomWp(r))} m`,null,"Work plane the room is assessed on");
   h+=st("MF",n2(roomVals().mf),null,"Maintenance factor (AS/NZS 1680.4)");
   h+=st("AREA",`${polyArea(r.pts).toFixed(1)} m²`);
+  for(const x of vd.vps||[])h+=st((x.v.name||"DB face").toUpperCase(),x.R?`${Math.round(x.R.avg)} / ${Math.round(x.v.target)} lx`:"—",ok(x.ok),
+    "Vertical illuminance on the board face (Eavg / required), AS/NZS 1680.2.1 Table D1 item 9.2"+(x.R?" — Emin "+Math.round(x.R.min)+" lx, U₀ "+x.R.u0.toFixed(2):""));
   h+=st("RESULT",vd.pass==null?"—":vd.pass?"COMPLIES":"FAILS ("+vd.why+")",ok(vd.pass));
   blk.innerHTML=h;
   return blk;
@@ -7006,7 +7024,8 @@ function updateRoomStats(){
       const W=ls.reduce((sm,l)=>{const f=fixtures.find(x=>x.id===l.fixtureId);return sm+(f?+f.watts||0:0);},0)+stripSum(r).W;
       const rl=roomAvgLux(r), tg=roomTarget(r);
       const vd=roomVerdict(r,rl,tg), pass=vd.okL;
-      el.innerHTML=(vd.pass==null?"":`<b style="color:${vd.pass?"#5ee88a":"#ff6b6b"}">${vd.pass?"COMPLIES":"FAILS ("+vd.why+")"}</b> · `)+`${ls.length} ftg · ${n2(W)} W · ${polyArea(r.pts).toFixed(1)} m² · <span style="color:${pass?"#5ee88a":"#ff6b6b"}">avg ${Math.round(rl.avg)} lx</span> · min ${Math.round(rl.min)} · U₀ ${rl.u0.toFixed(2)} · tgt ${tg} ${pass?"✓":"✗"}`;
+      el.innerHTML=(vd.pass==null?"":`<b style="color:${vd.pass?"#5ee88a":"#ff6b6b"}">${vd.pass?"COMPLIES":"FAILS ("+vd.why+")"}</b> · `)+`${ls.length} ftg · ${n2(W)} W · ${polyArea(r.pts).toFixed(1)} m² · <span style="color:${pass?"#5ee88a":"#ff6b6b"}">avg ${Math.round(rl.avg)} lx</span> · min ${Math.round(rl.min)} · U₀ ${rl.u0.toFixed(2)} · tgt ${tg} ${pass?"✓":"✗"}`+
+        (vd.vps||[]).map(x=>`<br><span style="color:${x.ok==null?"inherit":x.ok?"#5ee88a":"#ff6b6b"}">▥ ${x.v.name}: ${x.R?Math.round(x.R.avg)+" / "+Math.round(x.v.target)+" lx "+(x.ok?"✓":"✗")+" · min "+Math.round(x.R.min)+" · U₀ "+x.R.u0.toFixed(2):"—"}</span>`).join("");
       continue;
     }
   }

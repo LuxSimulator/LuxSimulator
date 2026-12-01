@@ -870,6 +870,7 @@
     <span class="sep"></span>
     <button class="btn sm fb-imp" id="planImportPdf" title="Import a floor plan (PDF or image) as the drawing underlay" onclick="document.getElementById('underlayFile').click()">📄 Import PDF</button>
     <span class="sep"></span>
+    <button class="btn sm fb-pdf" id="previewPdf" title="Preview the report before exporting it">👁 Preview</button>
     <button class="btn sm fb-pdf" id="exportPdf" title="Full illuminance design check as a PDF">📕 Export PDF</button>
     <button class="btn sm fb-dxf" id="exportDxf" title="Layout as DXF for the drawing set — fittings as blocks, rooms, lux grid, on separate layers">📐 Export DXF</button>
     <button class="btn sm fb-csv" id="exportCsv" title="Setting-out coordinates and per-room figures, as a spreadsheet">▦ Export CSV</button>
@@ -1616,11 +1617,17 @@ let selected=null;
 // that unit is actually mounted differently (2 of 10 W1s on a lower soffit). No
 // lt.mh = the type height, so every model saved before this reads exactly as it did.
 function mhOf(lt,f){
-  if(lt&&lt.mh!=null&&isFinite(+lt.mh)&&+lt.mh>0)return +lt.mh;
-  // A18: a fitting over a ramp/travelator sits on the ramp's sloping ceiling,
-  // height measured from the datum (the bottom floor). No ramps = unchanged.
-  if(lt&&typeof ramps!=="undefined"&&ramps.length){const z=rampCeilAt(lt.x,lt.y);if(z!=null)return z;}
-  return +(f&&f.mountH)||2.7;
+  const own=lt&&lt.mh!=null&&isFinite(+lt.mh)&&+lt.mh>0;
+  const base=own?+lt.mh:(+(f&&f.mountH)||2.7);
+  if(lt&&typeof ramps!=="undefined"&&ramps.length){
+    // A18: a WALL fitting beside / on a ramp is mounted at its height ABOVE THE
+    // RAMP SURFACE at that point, so a run of 2 m wall lights climbs with the
+    // travelator (Gus 02/12/2026). Any other fitting over a ramp hangs from the
+    // ramp's sloping ceiling. Heights from the datum. No ramps = unchanged.
+    if(isWall(f)){const zs=rampSurfAt(lt.x,lt.y);if(zs!=null)return zs+base;}
+    else if(!own){const z=rampCeilAt(lt.x,lt.y);if(z!=null)return z;}
+  }
+  return base;
 }
 // schedule text for a type: its height, or the range when units differ
 function mhRangeTxt(f){
@@ -2655,7 +2662,7 @@ function compute(){
   for(const lt of lights){
     const f=fixtures.find(x=>x.id===lt.fixtureId);
     if(!f)continue;
-    const mh=mhOf(lt,f);   // per-light override, else the type height
+    const mh=mhOf(lt,f), k0=srcs.length;   // per-light override, else the type height
     const h=Math.max(0.1,mh-room.workPlane);
     // Photometry mode per fitting:
     //   'ies'   — as-tested: use the measured candela distribution verbatim.
@@ -2715,6 +2722,7 @@ function compute(){
       }
       else{const m=beamExponent(f.beam);srcs.push({x:lt.x,y:lt.y,m,h,mh,aim,I0:(f.lumens*(m+1))/(2*Math.PI),fl:+f.lumens||0});}
     }
+    if(typeof ramps!=="undefined"&&ramps.length&&rampAbs(lt,f))for(let k=k0;k<srcs.length;k++)srcs[k].rAbs=1;   // A18: height already from the datum
   }
   // LED STRIP RUNS. Appended after every fitting: the direct pass snapshots the
   // grid at the first one, which is how the bounce model below tells strip
@@ -3658,10 +3666,10 @@ function compute(){
         const ri=s.room!=null?s.room:(rooms.length?wallRoomIndex(s.probe||s,0.45):-1);
         if(walls&&ri>=0&&!touch.has(ri))continue;
         if(sideWalls||closedEnds){const q=rampLocal(rp,s.x,s.y);
-          if(q){const inside=Math.abs(q.s)<=w/2+0.05, along=q.t>=-0.01&&q.t<=1.01;
+          if(q){const inside=Math.abs(q.s)<=w/2+(s.rAbs?0.3:0.05), along=q.t>=-0.01&&q.t<=1.01;
             if(sideWalls&&!inside&&along)continue;            // beside a walled ramp: behind its wall
             if(closedEnds&&!along)continue;}}
-        const Z=s.mh+(rampCeilAt(s.x,s.y)!=null?0:lvl(ri)), q2=rampLocal(rp,s.x,s.y);
+        const Z=s.mh+(s.rAbs?0:lvl(ri)), q2=rampLocal(rp,s.x,s.y);
         const near=!!(q2&&q2.t>=0&&q2.t<=1&&Math.abs(q2.s)<=w/2&&Z>=(+rp.zb||0)+q2.t*G.dz+((+rp.hb||3)+((+rp.ht||3)-(+rp.hb||3))*q2.t)-0.4);
         S.push({s,Z,near});
       }
@@ -8546,6 +8554,20 @@ function rampCeilAt(x,y){
     const t=q.t;return (+r.zb||0)+t*((+r.zt||0)-(+r.zb||0))+(+r.hb||3)+t*((+r.ht||3)-(+r.hb||3));}
   return null;
 }
+// Did mhOf take this fitting's height from a ramp (so it is already from the datum)?
+function rampAbs(lt,f){
+  if(!ramps.length||!lt)return false;
+  if(isWall(f))return rampSurfAt(lt.x,lt.y)!=null;
+  return !(lt.mh!=null&&isFinite(+lt.mh)&&+lt.mh>0)&&rampCeilAt(lt.x,lt.y)!=null;
+}
+// Level of the ramp surface under / beside (x,y) — within 1.0 m of its edge,
+// where wall lights on the balustrade or side wall sit. null = not at a ramp.
+function rampSurfAt(x,y){
+  for(const r of ramps){const q=rampLocal(r,x,y);
+    if(!q||q.t<-0.02||q.t>1.02||Math.abs(q.s)>(+r.w||1.6)/2+1.0)continue;
+    const t=Math.max(0,Math.min(1,q.t));return (+r.zb||0)+t*((+r.zt||0)-(+r.zb||0));}
+  return null;
+}
 function rampCorners(rp){const G=rampGeom(rp);if(!G)return[];const h=(+rp.w||1.6)/2;
   return[{x:G.ax+G.pX*h,y:G.ay+G.pY*h},{x:G.bx+G.pX*h,y:G.by+G.pY*h},{x:G.bx-G.pX*h,y:G.by-G.pY*h},{x:G.ax-G.pX*h,y:G.ay-G.pY*h}];}
 var rampKindNext="travelator";   // the type the next ramp drawn gets
@@ -11033,6 +11055,27 @@ function exportBaseName(){
   // Neither field filled in: still say what the file is rather than just "AED".
   return parts.length>1?parts.join("_"):"AED_Lux_Simulator";
 }
+// REPORT PREVIEW (Gus 02/12/2026): the exact PDF the export will write, shown
+// in the browser's own PDF viewer inside a modal — Save PDF from there, or close.
+function previewPdf(){
+  let blob;try{blob=buildPdfBlob();}catch(err){alert("Preview failed: "+(err&&err.message?err.message:err));return;}
+  const url=URL.createObjectURL(blob);
+  let ov=$("pdfPrev");if(ov)ov.remove();
+  ov=document.createElement("div");ov.id="pdfPrev";
+  ov.style.cssText="position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.72);display:flex;flex-direction:column;padding:14px 18px;gap:10px";
+  ov.innerHTML='<div style="display:flex;align-items:center;gap:10px;color:#fff;font:600 14px system-ui">'+
+    '<span style="flex:1">Report preview — '+exportBaseName()+'.pdf</span>'+
+    '<button class="btn sm fb-pdf" data-a="save">📕 Save PDF</button><button class="btn sm" data-a="close">Close (Esc)</button></div>'+
+    '<iframe title="Report preview" style="flex:1;width:100%;border:0;border-radius:6px;background:#fff" src="'+url+'#view=FitH"></iframe>';
+  document.body.appendChild(ov);
+  const close=()=>{ov.remove();URL.revokeObjectURL(url);document.removeEventListener("keydown",esc,true);};
+  const esc=e=>{if(e.key==="Escape"){e.stopPropagation();close();}};
+  document.addEventListener("keydown",esc,true);
+  ov.querySelector('[data-a="close"]').onclick=close;
+  ov.querySelector('[data-a="save"]').onclick=()=>{saveBlobAs(blob,exportBaseName()+".pdf","pdf").then(h=>{if(h)close();})
+    .catch(err=>alert("PDF save failed: "+(err&&err.message?err.message:err)));};
+}
+$("previewPdf").onclick=previewPdf;
 $("exportPdf").onclick=()=>{
   try{
     const blob=buildPdfBlob();

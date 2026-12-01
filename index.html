@@ -8549,7 +8549,26 @@ function assessInset(){
   const e=$("excl05");
   return (e&&e.checked)?REF_INSET:0;
 }
+// While dragging, compute() runs on a coarse preview grid for the whole plot, so
+// every room's figures used to jitter — a room behind solid walls appeared to
+// change as fittings moved in ANOTHER room (Gus 01/12/2026). A walled room whose
+// own content is unchanged keeps the figures of the last exact pass instead.
+const _assessCache=new WeakMap();
+function assessSig(pts){
+  const r=rooms.find(x=>x.pts===pts);
+  if(!r||!$("roomsWall")||!$("roomsWall").checked||r.open||r.openTo||(r.cuts&&r.cuts.length)||rooms.some(q=>q.openTo&&q.openTo.length))return null;
+  return JSON.stringify([pts,r.wp,r.ceilH,lights.filter(l=>pip({x:l.x,y:l.y},pts)).map(l=>[l.id,l.x,l.y,l.rot,l.fixtureId]),
+    typeof strips!=="undefined"?strips:0,obstructions,fixtures,$("interRefl").checked,$("excl05")&&$("excl05").checked,assessSpacing()]);
+}
 function assessRegion(pts){
+  if(pts&&pts.length){
+    const sig=assessSig(pts),c=_assessCache.get(pts);
+    if(fastPreview){if(sig&&c&&c.sig===sig)return c.v;}
+    else{const v=assessRegion0(pts);if(sig)_assessCache.set(pts,{sig,v});return v;}
+  }
+  return assessRegion0(pts);
+}
+function assessRegion0(pts){
   const room=roomVals(),{grid,nx,ny}=result;
   const blank={avg:0,min:0,max:0,u0:0,cells:0,gx:0,gy:0,sx:0,sy:0};
   if(!grid.length)return blank;

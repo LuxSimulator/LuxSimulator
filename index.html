@@ -1624,8 +1624,9 @@ function mhOf(lt,f){
     // RAMP SURFACE at that point, so a run of 2 m wall lights climbs with the
     // travelator (Gus 02/12/2026). Any other fitting over a ramp hangs from the
     // ramp's sloping ceiling. Heights from the datum. No ramps = unchanged.
-    if(isWall(f)){const zs=rampSurfAt(lt.x,lt.y);if(zs!=null)return zs+base;}
-    else if(!own){const z=rampCeilAt(lt.x,lt.y);if(z!=null)return z;}
+    // A height typed on the fitting itself is likewise ABOVE THE RAMP SURFACE.
+    if(isWall(f)||own){const zs=rampSurfAt(lt.x,lt.y);if(zs!=null)return zs+base;}
+    else{const z=rampCeilAt(lt.x,lt.y);if(z!=null)return z;}
   }
   return base;
 }
@@ -2901,6 +2902,7 @@ function compute(){
   // COLUMNS are cut out of the room full height: kept equal to the ceiling of
   // the room they stand in, so a ceiling change carries them with it.
   for(const o of obstructions)if(o.kind==="column"){const r=roomContaining({x:(o.x0+o.x1)/2,y:(o.y0+o.y1)/2});o.h=+roomCeilOf(r,room.ceilH).toFixed(2);}
+  const RSOL=(typeof ramps!=="undefined"&&ramps.length)?ramps.map(rampSolid).filter(Boolean):null;
   const OBS=obstructions.length?obstructions.map(o=>({
     x0:Math.min(o.x0,o.x1),x1:Math.max(o.x0,o.x1),
     y0:Math.min(o.y0,o.y1),y1:Math.max(o.y0,o.y1),
@@ -3015,6 +3017,12 @@ function compute(){
           }
           if(blocked)continue;
         }
+        // A18: a ramp / travelator is SOLID below its walkway (truss, slab):
+        // light from fittings over or beside it does not pass through to the
+        // floor under it. No ramps = RSOL null = unchanged.
+        if(RSOL){const cx2=s.x+dx, zc=s.mh-h;let b=false;
+          for(let q=0;q<RSOL.length;q++)if(rampSolidHit(RSOL[q],s.x,s.y,s.mh,cx2,cy,zc)){b=true;break;}
+          if(b)continue;}
         const d2=r2+h2, dd=Math.sqrt(d2);
         // TWO different angles, and conflating them is only harmless straight down.
         //   cos   — at the SURFACE, between the ray and the work-plane normal.
@@ -4197,6 +4205,8 @@ const STRIP_MOUNTS={
              desc:"Aimed 45° below horizontal, towards the side the arrows show. Light that hits the wall returns by wall reflectance."},
   washUp:   {label:"Wall-wash UP — aimed 45° up the wall", abbr:"wash ↑45°", tilt:135, hAbs:0.1, aimed:true,
              desc:"Aimed 45° above horizontal from low level, towards the arrows. Lights the wall and ceiling, which light the room."},
+  handrail: {label:"Handrail — integrated LED, aimed down at the walkway", abbr:"handrail", tilt:30, hAbs:0.9, aimed:true,
+             desc:"Built into the handrail, set height ABOVE THE WALKING SURFACE (0.9 m typ.), aimed 30° off vertical towards the arrows. On a ramp / travelator it climbs with the slope."},
   side90:   {label:"90° — horizontal, facing the wall", abbr:"90° side", tilt:90, hOff:-0.1, aimed:true,
              desc:"Aimed horizontally (90° profile) towards the arrows."},
   shelf:    {label:"Under shelf / cabinet — facing down", abbr:"under shelf", tilt:0, hAbs:1.5,
@@ -4381,7 +4391,9 @@ function stripSources(room){
       for(const s of subs){
         const lm=(+f.lumens||0)*s.len*trans*share;      // lm, before shielding
         const A=s.ang+aimShift, ar=A*Math.PI/180;
-        const src={x:s.x,y:s.y,h:Math.max(0.1,mh-room.workPlane),mh,rotDeg:A,
+        // A18: at a ramp the run's height is ABOVE THE RAMP SURFACE at that point
+        const zs=ramps.length?rampSurfAt(s.x,s.y):null, mhS=zs!=null?zs+mh:mh;
+        const src={x:s.x,y:s.y,h:Math.max(0.1,mhS-room.workPlane),mh:mhS,rAbs:zs!=null?1:undefined,rotDeg:A,
           aim:tilt>0?{ca:Math.cos(ar),sa:Math.sin(ar),ct,st:sn}:null,
           strip:st.id,lm,dirs,noDirect,cutC:cut<180?Math.cos(cut*Math.PI/180):null,
           probe:stripProbe(st,s)};
@@ -8557,8 +8569,8 @@ function rampCeilAt(x,y){
 // Did mhOf take this fitting's height from a ramp (so it is already from the datum)?
 function rampAbs(lt,f){
   if(!ramps.length||!lt)return false;
-  if(isWall(f))return rampSurfAt(lt.x,lt.y)!=null;
-  return !(lt.mh!=null&&isFinite(+lt.mh)&&+lt.mh>0)&&rampCeilAt(lt.x,lt.y)!=null;
+  if(isWall(f)||(lt.mh!=null&&isFinite(+lt.mh)&&+lt.mh>0))return rampSurfAt(lt.x,lt.y)!=null;
+  return rampCeilAt(lt.x,lt.y)!=null;
 }
 // Level of the ramp surface under / beside (x,y) — within 1.0 m of its edge,
 // where wall lights on the balustrade or side wall sit. null = not at a ramp.
@@ -8577,6 +8589,22 @@ function rampNew(a,b){
   return{id,name:(kind==="road"?"RAMP":kind==="ped"?"PR":"TR")+id,kind,mat:K.mats[0][0],rho:K.mats[0][2],rhoC:K.rhoC,rhoW:K.rhoW,sides:K.sides,
     ax:+a.x.toFixed(3),ay:+a.y.toFixed(3),bx:+b.x.toFixed(3),by:+b.y.toFixed(3),
     w:K.w,zb:lv,zt:+(lv+(kind==="travelator"?5:3)).toFixed(2),hb:kind==="road"?2.6:4.5,ht:kind==="road"?2.6:3.5,target:K.target,step:0.25,fitCeil:true};
+}
+// One integrated handrail LED run along each side of the ramp, 50 mm in from
+// the edge, aimed in at the walkway. Uses the plot's handrail strip type, or
+// adds a generic one (6 W/m, 450 lm/m, parametric beam — swap for the real
+// product + IES when known).
+function rampHandrails(rp){
+  const G=rampGeom(rp);if(!G)return;
+  let f=fixtures.find(x=>isStrip(x)&&/handrail/i.test(x.name||""));
+  if(!f){const id=Math.max(0,...fixtures.map(x=>x.id))+1;
+    f={id,code:"HR1",name:"HR1 Handrail LED (generic 6 W/m)",watts:6,lumens:450,beam:90,cct:3000,shape:"strip",widM:0.02,mountH:0.9,photoMode:"param",
+      color:FIXTURE_COLORS[(id-1)%FIXTURE_COLORS.length]||"#ffd24d"};fixtures.push(f);}
+  const off=(+rp.w||1.6)/2-0.05;
+  for(const sg of [-1,1]){
+    const a={x:+(G.ax+G.pX*sg*off).toFixed(3),y:+(G.ay+G.pY*sg*off).toFixed(3)},b={x:+(G.bx+G.pX*sg*off).toFixed(3),y:+(G.by+G.pY*sg*off).toFixed(3)};
+    strips.push({id:nextStripId++,fixtureId:f.id,pts:[a,b],bend:[null],smooth:false,mount:"handrail",mh:0.9,side:-sg,trans:1,cut:45,ramp:rp.id});
+  }
 }
 function rampResOf(id){return (result.ramp||[]).find(r=>r.id===id)||null;}
 function rampVerdict(rp,R){return R?R.avg>=(+rp.target||0):null;}
@@ -8628,7 +8656,8 @@ function renderRamps(){
     ck.innerHTML=`<span>Fittings over it hang from its ceiling</span><input type="checkbox" ${rp.fitCeil!==false?"checked":""}>`;
     ck.querySelector("input").onchange=e=>withUndo(()=>{rp.fitCeil=e.target.checked;refresh();});c.appendChild(ck);
     const bar=document.createElement("div");bar.className="flexrow";bar.style.marginTop="4px";
-    bar.innerHTML='<button class="btn sm" data-a="flip" title="Swap the bottom and top ends">⇅ Flip direction</button><button class="btn sm danger" data-a="del">Delete</button>';
+    bar.innerHTML='<button class="btn sm" data-a="hr" title="Add an integrated handrail LED run along BOTH handrails, 0.9 m above the walkway, aimed down at it">+ Handrail LED</button><button class="btn sm" data-a="flip" title="Swap the bottom and top ends">⇅ Flip direction</button><button class="btn sm danger" data-a="del">Delete</button>';
+    bar.querySelector('[data-a="hr"]').onclick=()=>withUndo(()=>{rampHandrails(rp);renderStrips();refresh();});
     bar.querySelector('[data-a="flip"]').onclick=()=>withUndo(()=>{[rp.ax,rp.bx]=[rp.bx,rp.ax];[rp.ay,rp.by]=[rp.by,rp.ay];[rp.zb,rp.zt]=[rp.zt,rp.zb];[rp.hb,rp.ht]=[rp.ht,rp.hb];refresh();});
     bar.querySelector('[data-a="del"]').onclick=()=>withUndo(()=>{ramps=ramps.filter(z=>z!==rp);if(selectedRamp===rp.id)selectedRamp=null;refresh();});
     c.appendChild(bar);
@@ -8826,6 +8855,23 @@ function insideObst(x,y,z){
 // The box is open at the bottom (it stands on the floor) and closed at z=h. The
 // test runs in the parameter t along the segment and is clipped to [0,1], so a
 // block BEHIND the luminaire or BEYOND the target cannot cast a shadow.
+// A18: the solid under a ramp's walkway, in its own frame (t along 0..1 on
+// plan, s across, z from the floor up to the walkway surface zb + dz*t).
+function rampSolid(rp){const G=rampGeom(rp);if(!G)return null;
+  return{ax:G.ax,ay:G.ay,ux:G.ux,uy:G.uy,pX:G.pX,pY:G.pY,L:G.L,hw:(+rp.w||1.6)/2,zb:+rp.zb||0,dz:G.dz};}
+// Does the segment A->B pass through the ramp solid? Clip the segment to the
+// footprint (slab test on t and s), then the height gap to the walkway is
+// linear along it: blocked if it goes below the walkway anywhere in the clip.
+function rampSolidHit(R,ax,ay,az,bx,by,bz){
+  const ta=((ax-R.ax)*R.ux+(ay-R.ay)*R.uy)/R.L, tb=((bx-R.ax)*R.ux+(by-R.ay)*R.uy)/R.L;
+  const sa=(ax-R.ax)*R.pX+(ay-R.ay)*R.pY, sb=(bx-R.ax)*R.pX+(by-R.ay)*R.pY;
+  let u0=0,u1=1;
+  const clip=(a,b,lo,hi)=>{const d=b-a;if(Math.abs(d)<1e-12)return a>=lo&&a<=hi;
+    let p=(lo-a)/d,q=(hi-a)/d;if(p>q){const w=p;p=q;q=w;}if(p>u0)u0=p;if(q<u1)u1=q;return u0<=u1;};
+  if(!clip(ta,tb,0,1)||!clip(sa,sb,-R.hw,R.hw))return false;
+  const gap=u=>{const t=ta+(tb-ta)*u,z=az+(bz-az)*u;return z-(R.zb+R.dz*t);};
+  return Math.min(gap(u0),gap(u1))<-1e-3;
+}
 function raySpans(o,ax,ay,az,bx,by,bz){
   let t0=0,t1=1;
   const ax3=[ax,ay,az],bx3=[bx,by,bz];
@@ -9955,8 +10001,11 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     g.save();g.strokeStyle=INK.mark;g.lineCap="round";g.lineJoin="round";g.lineWidth=3.2;
     for(const st of strips){
       const D=stripPath(st);if(D.length<2)continue;
-      const z=Math.max(0,(+st.mh||0)-room.workPlane);
-      g.beginPath();D.forEach((q,i)=>{const sp=P(q.x,q.y,z);i?g.lineTo(sp.x,sp.y):g.moveTo(sp.x,sp.y);});g.stroke();
+      // at a ramp the run is drawn at its height above the ramp surface (A18)
+      const zAt=q=>{const zs=ramps.length?rampSurfAt(q.x,q.y):null;return Math.max(0,(zs!=null?zs:0)+(+st.mh||0)-room.workPlane);};
+      const Dd=[D[0]];for(let i=1;i<D.length;i++){const a=D[i-1],b=D[i],n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/0.5));
+        for(let k=1;k<=n;k++)Dd.push({x:a.x+(b.x-a.x)*k/n,y:a.y+(b.y-a.y)*k/n});}
+      g.beginPath();Dd.forEach((q,i)=>{const sp=P(q.x,q.y,zAt(q));i?g.lineTo(sp.x,sp.y):g.moveTo(sp.x,sp.y);});g.stroke();
     }
     g.restore();
   }

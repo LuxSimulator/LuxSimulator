@@ -5411,6 +5411,10 @@ function draw(){
     ctx.beginPath();ctx.moveTo(Math.max(M,px(0)),Y);ctx.lineTo(Math.min(canvasW,px(room.length)),Y);ctx.stroke();
   }
 
+  // Ramps sit just above the heat map: rooms, measures, fittings and labels
+  // are all drawn OVER them (they used to cover a measure line) (03/12/2026).
+  drawRamps();
+
   // per-m² lux labels
   // Where the lux figures land, so a room chip can dodge them. On a 2 m² store
   // there is exactly ONE figure and the chip used to sit straight on it, which
@@ -5977,7 +5981,6 @@ function draw(){
     ctx.textAlign="left";
   }
 
-  drawRamps();
   drawVplanes();
   // room creation / plot area rectangle preview
   if((mode==="rooms"||mode==="plotarea")&&roomA&&hover&&!printPlan){
@@ -8729,6 +8732,7 @@ function drawRamps(){
   for(const rp of ramps){
     const G=rampGeom(rp);if(!G)continue;
     const R=rampResOf(rp.id),ok=rampVerdict(rp,R),sel=selectedRamp===rp.id,w=+rp.w||1.6;
+    ctx.globalAlpha=0.78;   // see the drawing / room lines through it
     // the walking surface's own illuminance, cell by cell
     if(R){for(let r=0;r<R.rows;r++)for(let c=0;c<R.cols;c++){
       const t0=c/R.cols,t1=(c+1)/R.cols,s0=(r/R.rows-0.5)*w,s1=((r+1)/R.rows-0.5)*w;
@@ -8792,6 +8796,7 @@ function drawRamps(){
         if(H.k==="w")ctx.rect(X-5,Y-5,10,10);else ctx.arc(X,Y,6,0,Math.PI*2);ctx.fill();ctx.stroke();}}
     // verdict outline of the calculated surface
     ctx.strokeStyle=col;ctx.lineWidth=sel?3:1.6;ctx.setLineDash(sel?[]:[6,3]);ctx.beginPath();C.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();ctx.stroke();ctx.setLineDash([]);
+    ctx.globalAlpha=1;
     ctx.font="bold 11px ui-monospace,monospace";ctx.textAlign="center";
     const lab=(rp.name||"Ramp")+"  "+n2(rp.zb)+"→"+n2(rp.zt)+" m"+(R?"  "+Math.round(R.avg)+" lx "+(ok?"✓":"✗"):"");
     const mx=px((G.ax+G.bx)/2+G.pX*(w/2+0.35)),my=py((G.ay+G.by)/2+G.pY*(w/2+0.35));

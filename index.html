@@ -6392,7 +6392,7 @@ function setMode(m){
   if(m==="calibrate"){b.style.display="block";b.textContent="Calibrate: click TWO points on the drawing that are a known distance apart (e.g. ends of a dimensioned wall). Hold Shift to lock the line horizontal/vertical. Then enter the real distance.";cv.style.cursor="crosshair";}
   else if(m==="pan"){b.style.display="block";b.textContent="Move drawing: drag to position the underlay against the room grid. Click ✋ again when done.";cv.style.cursor="grab";}
   else if(m==="rooms"){b.style.display="block";b.textContent="Rooms: click two corners on EMPTY space to create a room. Click inside a room to select + drag to move it. Click a corner to PICK IT UP, move, click again to DROP — click on an edge to add a new corner (L-shapes). Room boundaries act as walls: light does not cross them. Del removes the selected room. Esc exits.";cv.style.cursor="crosshair";}
-  else if(m==="ramp"){b.style.display="block";b.textContent="Ramp / travelator: click the BOTTOM end of the walkway (centre), then the TOP end. Set levels, ceiling heights and width in the Rooms panel. Shift locks the direction. Click a ramp to select it, Del to remove. Esc exits.";cv.style.cursor="crosshair";}
+  else if(m==="ramp"){b.style.display="block";b.textContent="Ramp / travelator: click the BOTTOM end of the walkway (centre), then the TOP end. Set levels, ceiling heights and width in the Rooms panel. Shift locks the direction. Drag a ramp to move it; select it and drag its round end handles (length / direction) or square side handles (width). Del removes, Esc exits.";cv.style.cursor="crosshair";}
   else if(m==="vplane"){b.style.display="block";b.textContent="Vertical plane (AS/NZS 1680.2.1 item 9.2 — illuminance in the plane of a switchboard or control panel): click the two ends of the board FACE. It faces into the room; flip it in the Rooms panel. Heights, target and grid are set there too. Click a plane to select it, Del removes it. Esc exits.";cv.style.cursor="crosshair";}
   else if(m==="furn"){b.style.display="block";b.textContent="Furniture: click two opposite corners to draw a desk, screen or rack. Pick the type first — the height is what decides whether it shadows anything. Click one to select it, Del to remove. Esc exits.";cv.style.cursor="crosshair";}
   else if(m==="measure"){b.style.display="block";b.textContent="Measure: click two points — the dimension STAYS on the plan. Click an endpoint on a fitting to stick it to that fitting. Hold Shift for horizontal/vertical lock. Click an existing measurement to select it, Del to remove. Esc, M or 📐 to exit.";cv.style.cursor="crosshair";}
@@ -7446,8 +7446,8 @@ cv.addEventListener("pointerdown",e=>{
   }
   if(mode==="ramp"){
     if(!rampA){
-      const h=rampHit(p);
-      if(h){selectedRamp=selectedRamp===h.id?null:h.id;renderRamps();draw();return;}
+      if(rampGrab(p))return;          // a handle or the body: drag it
+      if(selectedRamp!=null){selectedRamp=null;renderRamps();draw();return;}   // click off: deselect first
       rampA=p;draw();return;
     }
     const q=orthoSnap(rampA,p,ORK(e));
@@ -7506,6 +7506,7 @@ cv.addEventListener("pointerdown",e=>{
     setMode("place");refresh();
     return;
   }
+  if(mode==="rooms"&&!roomA&&!(roomDrag&&roomDrag.t==="v")&&ramps.length&&rampGrab(p))return;
   if(mode==="rooms"){
     const es=effScale(),vt=Math.max(0.1,10/es),et=Math.max(0.08,8/es);
     // a corner is currently picked up: this click DROPS it
@@ -7626,6 +7627,7 @@ cv.addEventListener("pointermove",e=>{
     updateStats();
     return;
   }
+  if(rampDrag){rampDragMove(p,e);return;}
   if(mode==="calibrate"&&calA){draw();return;}
   if(mode==="cutwall"){draw();return;}
   if(mode==="rooms"){
@@ -7690,15 +7692,16 @@ cv.addEventListener("pointerup",()=>{
   drag=null;snapGuides=null;viewPanStart=null;
   if(selBox||selMove||selRot)selPointerUp();
   if(stripDrag){stripDrag=null;renderStrips();}
+  if(rampDrag){rampDrag=null;renderRamps();renderStrips();}
   if(roomDrag&&roomDrag.t==="m"){roomDrag=null;compute();draw();updateStats();}
   if(gridDrag){gridDrag=null;compute();sizeCanvas();draw();updateStats();}
   if(panStart){panStart=null;}
   cv.style.cursor=mode==="pan"?"grab":(mode==="movegrid"?"move":(spaceDown?"grab":(mode==="select"?"default":"crosshair")));
   endFastPreview();      // recompute at full precision now the interaction is over
 });
-cv.addEventListener("pointerleave",()=>{if(selBox||selMove||selRot)selPointerUp();drag=null;stripDrag=null;snapGuides=null;panStart=null;viewPanStart=null;roomDrag=null;hover=null;endFastPreview();updateStats();});
+cv.addEventListener("pointerleave",()=>{if(selBox||selMove||selRot)selPointerUp();drag=null;stripDrag=null;snapGuides=null;panStart=null;viewPanStart=null;roomDrag=null;rampDrag=null;hover=null;endFastPreview();updateStats();});
 // Safety net: never leave the engine stuck in low-precision preview mode.
-cv.addEventListener("pointercancel",()=>{drag=null;roomDrag=null;gridDrag=null;endFastPreview();updateStats();});
+cv.addEventListener("pointercancel",()=>{drag=null;roomDrag=null;rampDrag=null;gridDrag=null;endFastPreview();updateStats();});
 window.addEventListener("blur",()=>{if(fastPreview)endFastPreview();});
 cv.addEventListener("wheel",e=>{
   e.preventDefault();
@@ -8617,6 +8620,40 @@ function rampHandrails(rp){
     strips.push({id:nextStripId++,fixtureId:f.id,pts:[a,b],bend:[null],smooth:false,mount:"handrail",mh:0.9,side:-sg,trans:1,cut:45,ramp:rp.id});
   }
 }
+// ---- editing a ramp like a room (Gus 03/12/2026) ----
+// Handles on the SELECTED ramp: the two end centres (drag = length/direction,
+// Shift locks it square), the two side mid-points (drag = width). Anywhere on
+// a ramp's body: select it and drag to move. Handrail LED runs added with
+// + Handrail LED (st.ramp) follow the ramp they belong to.
+var rampDrag=null;
+function rampHandles(rp){const G=rampGeom(rp);if(!G)return[];const h=(+rp.w||1.6)/2,mx=(G.ax+G.bx)/2,my=(G.ay+G.by)/2;
+  return[{k:"a",x:G.ax,y:G.ay},{k:"b",x:G.bx,y:G.by},{k:"w",x:mx+G.pX*h,y:my+G.pY*h},{k:"w",x:mx-G.pX*h,y:my-G.pY*h}];}
+function rampGrab(p){
+  const tol=10/effScale(),sel=ramps.find(r=>r.id===selectedRamp);
+  if(sel)for(const H of rampHandles(sel))if(Math.hypot(H.x-p.x,H.y-p.y)<tol){rampDrag={k:H.k,id:sel.id};return true;}
+  const h=rampHit(p);if(!h)return false;
+  selectedRamp=h.id;rampDrag={k:"m",id:h.id,last:p};renderRamps();draw();return true;
+}
+function rampSyncRails(rp){
+  const G=rampGeom(rp);if(!G)return;const off=(+rp.w||1.6)/2-0.05;
+  for(const st of strips){if(st.ramp!==rp.id)continue;const sg=st.side<0?1:-1;
+    st.pts=[{x:+(G.ax+G.pX*sg*off).toFixed(3),y:+(G.ay+G.pY*sg*off).toFixed(3)},{x:+(G.bx+G.pX*sg*off).toFixed(3),y:+(G.by+G.pY*sg*off).toFixed(3)}];
+    st.bend=[null];}
+}
+function rampDragMove(p,e){
+  const r=ramps.find(x=>x.id===rampDrag.id);if(!r){rampDrag=null;return;}
+  const r3=v=>+v.toFixed(3);
+  if(rampDrag.k==="m"){const dx=p.x-rampDrag.last.x,dy=p.y-rampDrag.last.y;
+    r.ax=r3(r.ax+dx);r.ay=r3(r.ay+dy);r.bx=r3(r.bx+dx);r.by=r3(r.by+dy);rampDrag.last=p;}
+  else if(rampDrag.k==="a"||rampDrag.k==="b"){
+    const o=rampDrag.k==="a"?{x:r.bx,y:r.by}:{x:r.ax,y:r.ay},q=orthoSnap(o,p,e?ORK(e):false);
+    if(Math.hypot(q.x-o.x,q.y-o.y)<0.5)return;
+    if(rampDrag.k==="a"){r.ax=r3(q.x);r.ay=r3(q.y);}else{r.bx=r3(q.x);r.by=r3(q.y);}}
+  else{const G=rampGeom(r);if(!G)return;const sd=Math.abs((p.x-G.ax)*G.pX+(p.y-G.ay)*G.pY);
+    r.w=+Math.max(0.4,Math.min(20,Math.round(sd*2/0.05)*0.05)).toFixed(2);}
+  rampSyncRails(r);
+  fastPreview=true;refresh();
+}
 function rampResOf(id){return (result.ramp||[]).find(r=>r.id===id)||null;}
 function rampVerdict(rp,R){return R?R.avg>=(+rp.target||0):null;}
 function rampHit(p){for(let i=ramps.length-1;i>=0;i--)if(inRamp(p.x,p.y,ramps[i]))return ramps[i];return null;}
@@ -8742,6 +8779,9 @@ function drawRamps(){
       for(let i=1;i<=n;i++){const t=i/(n+1);ctx.lineWidth=1.5;ctx.strokeStyle="rgba(20,20,20,.55)";ctx.beginPath();
         const a=Q(t-0.25/G.L,hw3),b=Q(t+0.1/G.L,0),c2=Q(t-0.25/G.L,-hw3);ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(c2[0],c2[1]);ctx.stroke();}
     }
+    if(sel&&!printPlan){ctx.fillStyle="#fff";ctx.strokeStyle=col;ctx.lineWidth=2;
+      for(const H of rampHandles(rp)){const X=px(H.x),Y=py(H.y);ctx.beginPath();
+        if(H.k==="w")ctx.rect(X-5,Y-5,10,10);else ctx.arc(X,Y,6,0,Math.PI*2);ctx.fill();ctx.stroke();}}
     // verdict outline of the calculated surface
     ctx.strokeStyle=col;ctx.lineWidth=sel?3:1.6;ctx.setLineDash(sel?[]:[6,3]);ctx.beginPath();C.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));ctx.closePath();ctx.stroke();ctx.setLineDash([]);
     ctx.font="bold 11px ui-monospace,monospace";ctx.textAlign="center";

@@ -5421,9 +5421,6 @@ function draw(){
     ctx.beginPath();ctx.moveTo(Math.max(M,px(0)),Y);ctx.lineTo(Math.min(canvasW,px(room.length)),Y);ctx.stroke();
   }
 
-  // Ramps sit just above the heat map: rooms, measures, fittings and labels
-  // are all drawn OVER them (they used to cover a measure line) (03/12/2026).
-  drawRamps();
 
   // per-m² lux labels
   // Where the lux figures land, so a room chip can dodge them. On a 2 m² store
@@ -5662,6 +5659,10 @@ function draw(){
     ctx.textAlign="left";ctx.lineJoin="miter";
   }
   if(clipToRooms)ctx.restore();
+  // Ramps: after the heat map and OUTSIDE the clip-to-rooms mask (a ramp in a
+  // void is in no room and was being clipped away), but before rooms, measures,
+  // fittings and labels, which are all drawn over it (03/12/2026).
+  drawRamps();
 
   // snap guides
   if(snapGuides&&!printPlan){

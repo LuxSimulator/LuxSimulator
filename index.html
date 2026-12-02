@@ -1631,6 +1631,16 @@ function mhOf(lt,f){
   return base;
 }
 // schedule text for a type: its height, or the range when units differ
+// Mounting heights of a type, grouped to 0.1 m: [{txt, qty}] (qty = count, or
+// metres for a strip). At a ramp the height is the one SET, above the ramp
+// surface, marked ⟋.
+function mhGroups(f){
+  const m=new Map(),add=(h,onR,q)=>{const k=(Math.round(h*10)/10).toFixed(1)+(onR?" ⟋":"");m.set(k,(m.get(k)||0)+q);};
+  if(isStrip(f)){for(const st of strips)if(st.fixtureId===f.id)add(+st.mh||0,ramps.length&&st.pts.some(q=>rampSurfAt(q.x,q.y)!=null),stripLen(st));}
+  else for(const l of lights){if(l.fixtureId!==f.id)continue;let h=mhOf(l,f),onR=false;
+    if(ramps.length&&rampAbs(l,f)){const zs=rampSurfAt(l.x,l.y);if(zs!=null){h-=zs;onR=true;}}add(h,onR,1);}
+  return [...m.entries()].sort((a,b)=>parseFloat(a[0])-parseFloat(b[0])).map(([txt,qty])=>({txt:txt.replace(/\.0(?= |$)/,""),qty}));
+}
 function mhRangeTxt(f){
   if(isStrip(f)){const hs=strips.filter(z=>z.fixtureId===f.id).map(z=>+z.mh||0);if(!hs.length)return "";
     const a=Math.min(...hs),b=Math.max(...hs);return a===b?String(+a.toFixed(2)):(+a.toFixed(2))+"–"+(+b.toFixed(2));}
@@ -8564,7 +8574,7 @@ const RAMP_IND=new Map();   // ramp id -> last exact mean inter-reflected lx (dr
 // estimates, not from the standard); every one is editable.
 const RAMP_KINDS={
   travelator:{label:"Travelator / moving walk",w:1.6,target:160,sides:"open",rhoC:0.60,rhoW:0.10,
-    ref:"AS/NZS 1680.2.1 Table D1 item 2.3 — no figure, refers to AS 1735; project target",
+    ref:"AS/NZS 1680.2.1 Table D1 item 2.3 — refers to AS 1735",
     mats:[["pallet","Aluminium pallets / comb plates",0.35],["belt","Rubber belt (dark)",0.10],["steel","Stainless tread plate",0.40]]},
   road:{label:"Vehicle ramp (car park)",w:6.0,target:40,sides:"walls",rhoC:0.30,rhoW:0.30,
     ref:"AS/NZS 1680.2.1 Table D1 item 11.3 — car park ramps 40 lx",
@@ -10654,7 +10664,13 @@ function buildReportPages(){
     };
     schedHead();
     let gq=0,gw=0,gl=0;
-    for(const{f,qty}of usedFx){
+    // One row per type AND mounting height, so the count at each height is
+    // explicit (03/12/2026) - a range in one cell overlapped the CCT column.
+    const rowsFx=[];
+    for(const{f,qty}of usedFx){const gs=mhGroups(f);
+      if(gs.length<=1)rowsFx.push({f,qty,mh:gs.length?gs[0].txt:(mhRangeTxt(f)||"—")});
+      else for(const g2 of gs)rowsFx.push({f,qty:g2.qty,mh:g2.txt});}
+    for(const{f,qty,mh}of rowsFx){
       // break between rows, repeating the column headers on the new sheet
       if(y+rowH>H-MG-F(26)){closePage();openPage(false,"Fitting schedule (cont.)");schedHead();}
       const tw=qty*(+f.watts||0),tl=qty*(+f.lumens||0);gq+=isStrip(f)?0:qty;gw+=tw;gl+=tl;
@@ -10663,7 +10679,7 @@ function buildReportPages(){
       g.textAlign="right";
       const eff=(+f.watts>0)?((+f.lumens||0)/f.watts):null;
       [isStrip(f)?n2(qty)+" m":qty,isStrip(f)?n2(f.watts)+"/m":n2(f.watts),isStrip(f)?n2(f.lumens)+"/m":n2(f.lumens),eff!=null?eff.toFixed(1):"—",
-       f.cct||"—",mhRangeTxt(f)||"—",n2(tw),Math.round(tl).toLocaleString()]
+       f.cct||"—",mh,n2(tw),Math.round(tl).toLocaleString()]
         .forEach((v,i)=>g.fillText(String(v),RX[i],y));
       g.textAlign="left";y+=rowH;
     }
@@ -10740,8 +10756,7 @@ function buildReportPages(){
       }
       g.font=font(8.5);g.fillStyle="#555";
       const refs=[...new Set(rpRows.map(x=>rampKindOf(x.v).ref))].join("; ");
-      const rnote="Lux on the sloping surface at its true level; heights at a ramp (⟋ in the schedule) are measured from its surface. "+
-        (room.interRefl?"Includes inter-reflection (ramp solved as its own cavity; open sides/ends lose light). ":"Direct light only. ")+"Compliance on Eavg. Target: "+refs+".";
+      const rnote=(room.interRefl?"":"Direct light only. ")+"Compliance on Eavg. Target: "+refs+".";
       for(const ln of rptWrap(g,rnote,CW)){g.fillText(ln,MG,y);y+=F(11);}
       y+=F(10);
     }

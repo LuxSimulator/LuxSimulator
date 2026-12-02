@@ -7544,6 +7544,7 @@ cv.addEventListener("pointerdown",e=>{
       if(x2-x1<0.3||y2-y1<0.3){draw();return;}
       const id=nextRoomId++;
       rooms.push({id,name:"Room "+id,color:ROOM_COLORS[(id-1)%ROOM_COLORS.length],target:defaultTarget(),roomType:"",pts:[{x:x1,y:y1},{x:x2,y:y1},{x:x2,y:y2},{x:x1,y:y2}]});
+      {const nr=rooms[rooms.length-1],lv=rampEndLevel(nr.pts);if(lv)nr.level=lv;}   // A18: drawn at a ramp's upper end = that level
       selectedRoom=id;
       renderRooms();refresh();
       {const nr=rooms.find(r=>r.id===id);if(nr)askRoomType(nr);}
@@ -8675,6 +8676,27 @@ function rampDragMove(p,e){
   rampSyncRails(r);
   fastPreview=true;refresh();
 }
+// A room drawn at a ramp end takes that end's walking level (the top end wins:
+// an upper lobby). 0 / null = no change.
+function rampEndLevel(pts){
+  for(const r of ramps){const G=rampGeom(r);if(!G)continue;
+    for(const[e,z]of[[{x:G.bx,y:G.by},+r.zt||0],[{x:G.ax,y:G.ay},+r.zb||0]])
+      if(z&&(pip(e,pts)||distToPoly(e,pts)<0.6))return +z.toFixed(2);}
+  return null;
+}
+// + Room at top / bottom: a room beyond that end, as wide as the ramp + 4 m and
+// 8 m deep, square to the plan, at the end's walking level.
+function rampAddRoom(rp,top){
+  const G=rampGeom(rp);if(!G)return;
+  const e=top?{x:G.bx,y:G.by}:{x:G.ax,y:G.ay},d=top?1:-1,hw=(+rp.w||1.6)/2+2,D=8;
+  const c=[[0,-hw],[D,-hw],[D,hw],[0,hw]].map(([a,b])=>({x:+(e.x+G.ux*a*d+G.pX*b).toFixed(2),y:+(e.y+G.uy*a*d+G.pY*b).toFixed(2)}));
+  const xs=c.map(q=>q.x),ys=c.map(q=>q.y),ax=Math.abs(G.ux)>0.98||Math.abs(G.uy)>0.98;
+  const pts=ax?[{x:Math.min(...xs),y:Math.min(...ys)},{x:Math.max(...xs),y:Math.min(...ys)},{x:Math.max(...xs),y:Math.max(...ys)},{x:Math.min(...xs),y:Math.max(...ys)}]:c;
+  const id=nextRoomId++;
+  const r={id,name:(top?"Upper":"Lower")+" lobby",color:ROOM_COLORS[(id-1)%ROOM_COLORS.length],target:defaultTarget(),roomType:"",pts};
+  const lv=+(top?rp.zt:rp.zb)||0;if(lv)r.level=+lv.toFixed(2);
+  rooms.push(r);selectedRoom=id;return r;
+}
 function rampResOf(id){return (result.ramp||[]).find(r=>r.id===id)||null;}
 function rampVerdict(rp,R){return R?R.avg>=(+rp.target||0):null;}
 function rampHit(p){for(let i=ramps.length-1;i>=0;i--)if(inRamp(p.x,p.y,ramps[i]))return ramps[i];return null;}
@@ -8725,7 +8747,10 @@ function renderRamps(){
     ck.innerHTML=`<span>Fittings over it hang from its ceiling</span><input type="checkbox" ${rp.fitCeil!==false?"checked":""}>`;
     ck.querySelector("input").onchange=e=>withUndo(()=>{rp.fitCeil=e.target.checked;refresh();});c.appendChild(ck);
     const bar=document.createElement("div");bar.className="flexrow";bar.style.marginTop="4px";
-    bar.innerHTML='<button class="btn sm" data-a="hr" title="Add an integrated handrail LED run along BOTH handrails, 0.9 m above the walkway, aimed down at it">+ Handrail LED</button><button class="btn sm" data-a="flip" title="Swap the bottom and top ends">⇅ Flip direction</button><button class="btn sm danger" data-a="del">Delete</button>';
+    bar.style.flexWrap="wrap";bar.style.gap="4px";
+    bar.innerHTML='<button class="btn sm" data-a="rt" title="Add a room beyond the TOP end, with its floor at the top level (e.g. the upper lobby)">+ Room at top</button><button class="btn sm" data-a="rb" title="Add a room beyond the BOTTOM end, at the bottom level">+ Room at bottom</button><button class="btn sm" data-a="hr" title="Add an integrated handrail LED run along BOTH handrails, 0.9 m above the walkway, aimed down at it">+ Handrail LED</button><button class="btn sm" data-a="flip" title="Swap the bottom and top ends">⇅ Flip direction</button><button class="btn sm danger" data-a="del">Delete</button>';
+    bar.querySelector('[data-a="rt"]').onclick=()=>{let nr;withUndo(()=>{nr=rampAddRoom(rp,true);});renderRooms();refresh();if(nr)askRoomType(nr);};
+    bar.querySelector('[data-a="rb"]').onclick=()=>{let nr;withUndo(()=>{nr=rampAddRoom(rp,false);});renderRooms();refresh();if(nr)askRoomType(nr);};
     bar.querySelector('[data-a="hr"]').onclick=()=>withUndo(()=>{rampHandrails(rp);renderStrips();refresh();});
     bar.querySelector('[data-a="flip"]').onclick=()=>withUndo(()=>{[rp.ax,rp.bx]=[rp.bx,rp.ax];[rp.ay,rp.by]=[rp.by,rp.ay];[rp.zb,rp.zt]=[rp.zt,rp.zb];[rp.hb,rp.ht]=[rp.ht,rp.hb];refresh();});
     bar.querySelector('[data-a="del"]').onclick=()=>withUndo(()=>{ramps=ramps.filter(z=>z!==rp);if(selectedRamp===rp.id)selectedRamp=null;refresh();});

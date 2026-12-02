@@ -4227,6 +4227,9 @@ function exitDims(f){
   return /48\s*M|JUMBO/i.test(((f&&f.name)||"")+" "+((f&&f.code)||""))?[0.6,0.05,0.3]:[0.36,0.05,0.2];
 }
 function stripMountOf(st){return STRIP_MOUNTS[st&&st.mount]||STRIP_MOUNTS.recessed;}
+// Aim of an aimed run, degrees from STRAIGHT DOWN (0 = down, 90 = horizontal,
+// 180 = up). Per run when set (st.tilt), else the installation's default.
+function stripTiltOf(st){const M=stripMountOf(st);return M.aimed&&st&&st.tilt!=null&&isFinite(+st.tilt)?Math.max(0,Math.min(180,+st.tilt)):M.tilt;}
 function stripDefaultH(key,at){
   const ri=at?roomIdxOfPt(at):-1;
   const m=STRIP_MOUNTS[key]||STRIP_MOUNTS.recessed, H=roomCeilOf(ri>=0?rooms[ri]:null,roomVals().ceilH);
@@ -4389,11 +4392,12 @@ function stripSources(room){
     const trans=Math.max(0.05,Math.min(1,st.trans!=null?+st.trans:1));
     const cut=Math.max(10,Math.min(180,st.cut!=null?+st.cut:90));
     const upF=M.up!=null?Math.max(0,Math.min(1,st.up!=null?+st.up:M.up)):0;
-    const parts=upF>0?[[M.tilt,1-upF],[180,upF]]:[[M.tilt,1]];
+    const T0=stripTiltOf(st);
+    const parts=upF>0?[[T0,1-upF],[180,upF]]:[[T0,1]];
     const m=beamExponent(f.beam);
     for(const[tilt,share]of parts){
       if(share<=0)continue;
-      const aimShift=M.aimed&&tilt===M.tilt?(st.side<0?-90:90):0;
+      const aimShift=M.aimed&&tilt===T0?(st.side<0?-90:90):0;
       const cOff=(+f.cOffset||0)+aimShift;
       const dirs=stripDirs(useIes?ies:null,m,tilt,cut,cOff);
       const tR=tilt*Math.PI/180,ct=Math.cos(tR),sn=Math.sin(tR);
@@ -4728,7 +4732,10 @@ function drawStrips(){
     ctx.strokeStyle=sel?"#d62020":"#000";ctx.lineWidth=lw;ctx.stroke();
     // which way an aimed run throws: small arrows every ~0.8 m
     if(M.aimed){
-      const {subs}=stripSubs(st,0.8), al=PRT?2.2*(PRT.mmPx||6)/es:Math.max(0.12,14/es);
+      // arrow length = how far the beam leans off vertical (a 30° handrail aim is
+      // mostly DOWN: a short arrow, not a sideways one)
+      const lean=Math.max(0.3,Math.sin(Math.min(90,stripTiltOf(st))*Math.PI/180));
+      const {subs}=stripSubs(st,0.8), al=(PRT?2.2*(PRT.mmPx||6)/es:Math.max(0.12,14/es))*lean;
       ctx.strokeStyle=sel?"#d62020":"#000";ctx.lineWidth=Math.max(1,lw*0.35);
       for(const s of subs){
         const A=(s.ang+(st.side<0?-90:90))*Math.PI/180, ux=Math.cos(A), uy=Math.sin(A);
@@ -4741,7 +4748,7 @@ function drawStrips(){
     // tag: code, length and installation, beside the middle of the run
     const L=stripLen(st), mid=stripSubs(st,Math.max(0.01,L)).subs[0];
     if(mid&&f){
-      const txt=(f.code||String(f.name||"").split(/\s+/)[0])+" "+L.toFixed(1)+"m "+M.abbr+(showMhTags()?" @"+(+(+st.mh).toFixed(2))+"m":"");
+      const txt=(f.code||String(f.name||"").split(/\s+/)[0])+" "+L.toFixed(1)+"m "+M.abbr+(M.aimed?" ↓"+Math.round(stripTiltOf(st))+"°":"")+(showMhTags()?" @"+(+(+st.mh).toFixed(2))+"m":"");
       ctx.font="bold "+tagPx+"px ui-monospace,monospace";ctx.textBaseline="middle";ctx.textAlign="center";
       const A=(mid.ang+90)*Math.PI/180, off=(lw/2+tagPx*0.9)/es;
       const sp=typeof stripTagPos!=="undefined"&&stripTagPos[st.id];   // placed clear of the fittings (layout pass)
@@ -4953,9 +4960,10 @@ function renderStrips(){
       if(STRIP_MOUNTS[v].up!=null)st.up=STRIP_MOUNTS[v].up;else delete st.up;})));
     row("Height (m)",num(st.mh,0,15,0.05,v=>edit(()=>{st.mh=+v.toFixed(2);})));
     if(M.aimed){
-      const b=document.createElement("button");b.className="btn sm";b.textContent="⇄ Flip aim side";
+      row("Aim ° from straight down",num(stripTiltOf(st),0,180,5,v=>edit(()=>{st.tilt=Math.max(0,Math.min(180,v));})));
+      const b=document.createElement("button");b.className="btn sm";b.textContent="⇄ Flip aim side";b.title="Which side of the run the beam leans to (the arrows on the plan)";
       b.onclick=()=>edit(()=>{st.side=st.side<0?1:-1;});
-      row("Aim",b);
+      row("Leans towards",b);
     }
     if(M.up!=null)row("Up-light %",num(Math.round((st.up!=null?st.up:M.up)*100),0,100,5,v=>edit(()=>{st.up=v/100;})));
     row("Transmission",num(st.trans!=null?st.trans:1,0.3,1,0.01,v=>edit(()=>{st.trans=v;})));

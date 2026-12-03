@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="lux-build" content="cef6820 2026-12-03T14:36:40+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -7828,6 +7829,34 @@ function showKeySheet(){
 if(/^https?:$/.test(location.protocol)&&!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
   const ml=document.createElement("link");ml.rel="manifest";ml.href="manifest.webmanifest";document.head.appendChild(ml);
   if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+  // UPDATE NOTICE (03/12/2026). publish-lux.mjs stamps each published copy's
+  // <meta name="lux-build">. Every 5 min, and whenever the tab/app comes back
+  // into view, the live index.html is fetched past every cache and its stamp
+  // compared; a newer build shows a banner whose button clears the offline
+  // cache and reloads onto it (the unsaved-changes guard still applies).
+  const myBuild=(document.querySelector('meta[name="lux-build"]')||{}).content||"dev";
+  let updShown=false;
+  const checkUpdate=async()=>{
+    if(updShown||myBuild==="dev")return;
+    try{const t=await (await fetch(location.pathname+"?v="+Date.now(),{cache:"no-store"})).text();
+      const m=t.match(/<meta name="lux-build" content="([^"]+)"/);
+      if(m&&m[1]!=="dev"&&m[1]!==myBuild)showUpdate(m[1]);}catch(_){}
+  };
+  const showUpdate=nb=>{
+    updShown=true;const b=document.createElement("div");b.id="updBanner";
+    b.style.cssText="position:fixed;top:0;left:0;right:0;z-index:2000;display:flex;align-items:center;justify-content:center;gap:12px;padding:8px 14px;background:#d62020;color:#fff;font:600 13px system-ui;box-shadow:0 2px 10px rgba(0,0,0,.35)";
+    b.innerHTML='<span>A newer Lux Simulator has been published ('+nb.split(" ")[0]+'). '+(modelDirty?'Save your model first, then update.':'Update to use it.')+'</span>'+
+      '<button class="btn sm" style="background:#fff;color:#d62020;font-weight:700" data-a="go">⟳ Update now</button><button class="btn sm" data-a="x" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.6)">Later</button>';
+    document.body.appendChild(b);
+    b.querySelector('[data-a="x"]').onclick=()=>{b.remove();setTimeout(()=>{updShown=false;},30*60*1000);};
+    b.querySelector('[data-a="go"]').onclick=async()=>{
+      try{if(window.caches){for(const k of await caches.keys())await caches.delete(k);}}catch(_){}
+      try{const rs=await navigator.serviceWorker.getRegistrations();for(const r of rs)await r.update();}catch(_){}
+      location.reload();};
+  };
+  setTimeout(checkUpdate,8000);setInterval(checkUpdate,5*60*1000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkUpdate();});
+  window.addEventListener("focus",checkUpdate);
   let deferredInstall=null;const ib=$("installApp");
   window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;if(ib)ib.hidden=false;});
   window.addEventListener("appinstalled",()=>{deferredInstall=null;if(ib)ib.hidden=true;});

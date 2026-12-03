@@ -784,6 +784,7 @@
       <div class="row"><span>Rooms block light (walls)</span><input type="checkbox" id="roomsWall" checked></div>
       <div class="row"><span>Plot only inside rooms</span><input type="checkbox" id="clipRooms" checked></div>
       <div class="row"><span>3D light plot in PDF report</span><input type="checkbox" id="plot3d" checked></div>
+      <div class="row" title="Turn the 3D view round 180° - e.g. to see a travelator in front of the upper floor beside it"><span>3D view from the opposite side</span><input type="checkbox" id="view3dFlip"></div>
       <div class="note">Adds an isometric view of every room you have created — walls to ceiling height, fittings at their mounting height, and the light falling on each floor — to the exported PDF report.</div>
       <div class="row"><span>Heatmap scale</span>
         <select id="heatScale" style="width:130px;margin:0">
@@ -8566,6 +8567,7 @@ function sbAttach(o){
 // AS/NZS 1680.2.1 Table D1 item 2.3 (lifts, escalators, moving walks) sets NO
 // illuminance and refers to AS 1735 — so the target is the designer's/project
 // figure; 160 lx is the default (mall circulation).
+var view3dFlip=false;
 var ramps=[], nextRampId=1, selectedRamp=null, rampA=null, _heatDenom=0;
 const RAMP_IND=new Map();   // ramp id -> last exact mean inter-reflected lx (drag preview only)
 // Ramp types. Targets: AS/NZS 1680.2.1:2008 Table D1 — item 2.1 corridors,
@@ -9679,6 +9681,10 @@ function build3DScene(){
 // and fitting markers floating at their mounting height.
 function drawScene3D(g,X,Y,BW,BH,scene){
   const {regs,x0,y0,x1,y1,room,wallH}=scene;
+  // VIEW FROM THE OPPOSITE SIDE (03/12/2026): the plan turned 180°. Depth in
+  // this painter is x+y; turned round it is the negative, so the sort runs the
+  // other way (SG), near-side walls swap, blocks show their other two faces.
+  const FL=!!($("view3dFlip")&&$("view3dFlip").checked), SG=FL?-1:1;
   const {grid,nx,ny}=result,L=room.length,W=room.width;
   // Display sampling: bilinear between engine cell centres (smooth, not blocky),
   // and a cell whose centre is INSIDE a block (0 lx: not a measurable position)
@@ -9736,7 +9742,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   const zk=k*ZR;
   const ox=X+BW/2+((y1-y0)-(x1-x0))*C*k/2;
   const oy=Y+headroom+fitH*zk;                        // top of the tallest drawn thing = Y+headroom
-  const P=(x,y,z)=>({x:ox+((x-x0)-(y-y0))*C*k, y:oy+((x-x0)+(y-y0))*S*k-(z||0)*zk});
+  const P=(x,y,z)=>{if(FL){x=x0+x1-x;y=y0+y1-y;}return{x:ox+((x-x0)-(y-y0))*C*k, y:oy+((x-x0)+(y-y0))*S*k-(z||0)*zk};};
   const shade=v=>{const[r,g2,b]=ramp3D(Math.max(0,Math.min(1,v/vmax)));return`rgb(${r|0},${g2|0},${b|0})`;};
   // Every non-data mark in the scene — outlines, rails, markers, label chips,
   // dimension bars — goes through one palette so the monochrome page really is
@@ -9792,7 +9798,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   const labels=[];     // room name chips, placed last
   const faces=[];      // every wall quad and floor cell, depth-sorted below
   const wallEdges=[];  // wall top rails and corners, drawn over the surfaces
-  const P0=P;
+  const P0=P, levelDrops=[];   // levelDrops: dashed lines from a raised room's corners to the ground
   for(const r of regs){
     // A18: a room on an upper floor is drawn at its level (an upper lobby
     // at the top of a travelator), so everything in this block is lifted.
@@ -9812,7 +9818,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       const a=pts[i],b=pts[(i+1)%pts.length];
       let nxv=b.y-a.y,nyv=-(b.x-a.x);
       if(!ccw){nxv=-nxv;nyv=-nyv;}
-      if(nxv+nyv>=0)continue;                 // near-side wall: cut away
+      if((nxv+nyv)*SG>=0)continue;            // near-side wall: cut away
       // A wall must be CUT INTO SEGMENTS, not drawn as one quad. Depth in this
       // isometric is x+y, and a whole wall carries only its midpoint — so a long
       // wall sorted at its midpoint loses to the floor of the room behind it, which
@@ -9892,13 +9898,21 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       faces.push({
         d:cx+cy, wall:0, floor:LV?0:1,
         q:[P(c0.x,c0.y,0),P(c1.x,c1.y,0),P(c2.x,c2.y,0),P(c3.x,c3.y,0)],
-        fill:plot3Dmono?null:shade(luxAtW(inC?cx:(c0.x+c2.x)/2,inC?cy:(c0.y+c2.y)/2)),
+        fill:plot3Dmono?null:(LV?shade(luxAtW(inC?cx:(c0.x+c2.x)/2,inC?cy:(c0.y+c2.y)/2)).replace("rgb(","rgba(").replace(")",",0.8)"):shade(luxAtW(inC?cx:(c0.x+c2.x)/2,inC?cy:(c0.y+c2.y)/2))),
         lum:plot3Dmono?[lumFloor(inC?cx:(c0.x+c2.x)/2,inC?cy:(c0.y+c2.y)/2)]:null,
         edge:null,
         clip:(nIn===4)?null:scr                        // straddles the edge: clip it
       });
     }
     outlines.push(LV?pts.map(p=>({x:p.x,y:p.y,lv:LV})):pts);
+    // A RAISED room (upper floor at a ramp) reads as raised: a 0.3 m slab edge
+    // round its floor and dashed drop-lines from its corners to the ground -
+    // otherwise a floor 9.6 m up lands on screen right over the ramp below it.
+    if(LV>0.05){
+      for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];
+        faces.push({d:(a.x+b.x)/2+(a.y+b.y)/2+0.002*SG,wall:0,q:[P(a.x,a.y,-0.3),P(b.x,b.y,-0.3),P(b.x,b.y,0),P(a.x,a.y,0)],fill:"#9aa0a6",edge:"#5e646a"});}
+      for(const q of pts)levelDrops.push([P(q.x,q.y,-0.3),P0(q.x,q.y,0)]);
+    }
     for(const lt of r.ls){
       const f=fixtures.find(x=>x.id===lt.fixtureId);if(!f)continue;
       const z=Math.max(0.05,mhOf(lt,f)-room.workPlane);
@@ -9918,9 +9932,15 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     const ox0=Math.min(o.x0,o.x1),ox1=Math.max(o.x0,o.x1),oy0=Math.min(o.y0,o.y1),oy1=Math.max(o.y0,o.y1);
     const side="#b9b5ae",top="#d8d4cc",edge="#5a5650";
     const box=(q,d,fill)=>faces.push({d,wall:0,q,fill,edge});
+    if(!FL){
     box([P(ox0,oy1,0),P(ox1,oy1,0),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox0/2+ox1/2+oy1+0.001,side);   // +y face
     box([P(ox1,oy0,0),P(ox1,oy1,0),P(ox1,oy1,zt),P(ox1,oy0,zt)],ox1+oy0/2+oy1/2+0.001,side);   // +x face
     box([P(ox0,oy0,zt),P(ox1,oy0,zt),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox1+oy1+0.002,top);          // top
+    }else{   // seen from the other side: the -y and -x faces, top nearest
+    box([P(ox0,oy0,0),P(ox1,oy0,0),P(ox1,oy0,zt),P(ox0,oy0,zt)],ox0/2+ox1/2+oy0-0.001,side);
+    box([P(ox0,oy0,0),P(ox0,oy1,0),P(ox0,oy1,zt),P(ox0,oy0,zt)],ox0+oy0/2+oy1/2-0.001,side);
+    box([P(ox0,oy0,zt),P(ox1,oy0,zt),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox0+oy0-0.002,top);
+    }
   }
   // A18 RAMPS in 3D. The slope is hard to read in a plan-aligned axonometric
   // (a ramp running toward the viewer loses its rise on screen), so the height
@@ -9935,12 +9955,13 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     const X=(t,s)=>G.ax+G.ux*G.L*t+G.pX*s, Yp=(t,s)=>G.ay+G.uy*G.L*t+G.pY*s;
     const at=(t,s,up)=>P(X(t,s),Yp(t,s),Math.max(0,z0+dz*t+(up||0)));
     const gnd=(t,s)=>P(X(t,s),Yp(t,s),Math.max(0,z0));
-    const dep=(t,s,e)=>X(t,s)+Yp(t,s)+(e||0);
+    const dep=(t,s,e)=>X(t,s)+Yp(t,s)+(e||0)*SG;
+    const nearest=(...v)=>SG>0?Math.max(...v)+0.01:Math.min(...v)-0.01;   // surface marks go on top
     // which side is away from the viewer (the view looks from +x+y)
-    const farSd=(G.pX+G.pY)>0?-w/2:w/2, nearSd=-farSd;
+    const farSd=(G.pX+G.pY)*SG>0?-w/2:w/2, nearSd=-farSd;
     // 1) floor shadow (only when the ramp is lifted off the floor)
     if(Math.abs(dz)>0.05||z0>0.05)
-      faces.push({d:1e6,wall:0,floor:1,q:[gnd(0,-w/2),gnd(1,-w/2),gnd(1,w/2),gnd(0,w/2)],fill:"rgba(40,40,50,0.22)",edge:null});
+      faces.push({d:1e6*SG,wall:0,floor:1,q:[gnd(0,-w/2),gnd(1,-w/2),gnd(1,w/2),gnd(0,w/2)],fill:"rgba(40,40,50,0.22)",edge:null});
     // 2) far-side underside panel (truss / ramp structure)
     const NU=16;
     for(let i=0;i<NU;i++){const t0=i/NU,t1=(i+1)/NU;
@@ -9958,7 +9979,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     }
     // comb / landing plates at the ends (travelator), kerb lines (road)
     if(kind==="travelator"){const cp=Math.min(0.08,0.45/G.L);
-      for(const[t0,t1]of[[0,cp],[1-cp,1]])faces.push({d:Math.max(dep(t1,w/2),dep(t1,-w/2))+0.005,wall:0,q:[at(t0,-w/2,0.01),at(t1,-w/2,0.01),at(t1,w/2,0.01),at(t0,w/2,0.01)],fill:"#6d7378",edge:"#3a3f44"});}
+      for(const[t0,t1]of[[0,cp],[1-cp,1]])faces.push({d:nearest(dep(t1,w/2),dep(t1,-w/2),dep(t0,w/2),dep(t0,-w/2)),wall:0,q:[at(t0,-w/2,0.01),at(t1,-w/2,0.01),at(t1,w/2,0.01),at(t0,w/2,0.01)],fill:"#6d7378",edge:"#3a3f44"});}
     // 4) UP arrows painted on the surface, pointing up-slope
     const na=Math.max(1,Math.min(6,Math.round(G.L/(kind==="road"?6:3.5))));
     const aw=Math.min(w*0.32,kind==="road"?1.1:0.55), al=Math.min(1.4,aw*2.2)/G.L;
@@ -9966,7 +9987,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     for(let i=1;i<=na;i++){const tc=i/(na+1);
       for(const so of lanes){const dn=kind==="road"&&w>=5&&so>0;   // two-way: the other lane comes down
         const tip=dn?tc-al/2:tc+al/2, back=dn?tc+al/2:tc-al/2, neck=dn?tc+al/6:tc-al/6;
-        faces.push({d:Math.max(dep(tip,so),dep(back,so+aw),dep(back,so-aw))+0.01,wall:0,q:[at(tip,so,0.015),at(back,so+aw,0.015),at(neck,so,0.015),at(back,so-aw,0.015)],fill:"rgba(255,255,255,0.95)",edge:"rgba(0,0,0,0.45)"});}}
+        faces.push({d:nearest(dep(tip,so),dep(back,so+aw),dep(back,so-aw)),wall:0,q:[at(tip,so,0.015),at(back,so+aw,0.015),at(neck,so,0.015),at(back,so-aw,0.015)],fill:"rgba(255,255,255,0.95)",edge:"rgba(0,0,0,0.45)"});}}
     // 5) balustrades / walls / rails
     const n3=16;
     const band=(sd,h0,h1,fill,edge,e)=>{for(let i=0;i<n3;i++){const t0=i/n3,t1=(i+1)/n3;
@@ -10008,7 +10029,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   // The floor plane goes down FIRST: seen from above, a surface at the lowest
   // level can never hide anything, and depth-sorting it with the blocks let
   // floor tiles beside a board paint over the board's base.
-  faces.sort((a,b)=>((b.floor?1:0)-(a.floor?1:0))||(a.d-b.d)||(b.wall-a.wall));
+  faces.sort((a,b)=>((b.floor?1:0)-(a.floor?1:0))||(a.d-b.d)*SG||(b.wall-a.wall));
   for(const f of faces){
     const q=f.q;
     if(f.clip){                                             // boundary cell: trim to the room
@@ -10047,6 +10068,9 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     pts.forEach((p,i)=>{const q=P(p.x,p.y,p.lv||0);i?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y);});
     g.closePath();g.stroke();
   }
+  // --- raised rooms: corner drop-lines to the ground ---
+  if(levelDrops.length){g.save();g.setLineDash([5,4]);g.strokeStyle="rgba(60,70,80,.55)";g.lineWidth=1;
+    for(const[a,b]of levelDrops){g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();}g.restore();}
   // --- ramps: walkway edges, level drop-lines and RL tags ---
   for(const T of rampTags){
     g.strokeStyle="#1d2a33";g.lineWidth=2;
@@ -10076,7 +10100,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       if(q.y<topY){topY=q.y;topX=q.x;}
     }
     const anchor=P((L.bx0+L.bx1)/2,(L.by0+L.by1)/2,wallH);
-    const txt=r.name+"  ("+r.ls.length+")";
+    const txt=r.name+"  ("+r.ls.length+")"+(r.lv?"  ·  +"+(+r.lv).toFixed(2)+" m":"");
     g.font="bold 13px Segoe UI, sans-serif";
     const tw3=g.measureText(txt).width, cw3=tw3+14, ch3=19;
     let lx=Math.max(X+2,Math.min(X+BW-cw3-2,anchor.x-cw3/2));
@@ -10263,32 +10287,32 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     const Lx=x1-x0, Ly=y1-y0;
     if(!(Lx>0&&Ly>0))return;
     const stepX=nice(Lx/8), stepY=nice(Ly/8);
-    const OFF=18;                                   // clear of the geometry
+    const OFF=18*SG, EY=FL?y0:y1, EX=FL?x0:x1;      // clear of the geometry; near edges (turned view: the other two)
     g.save();
     g.strokeStyle=INK.dim;g.lineWidth=1;
     g.font="12px ui-monospace,monospace";
     g.fillStyle=INK.dim;
     // edge running along X at y = y1 (the near-left edge on screen)
-    const ax=P(x0,y1,0), bx=P(x1,y1,0);
+    const ax=P(x0,EY,0), bx=P(x1,EY,0);
     const nX=Math.hypot(bx.x-ax.x,bx.y-ax.y)||1;
     const oxX=-(bx.y-ax.y)/nX*OFF, oyX=(bx.x-ax.x)/nX*OFF;   // outward normal
     g.beginPath();
     g.moveTo(ax.x+oxX,ax.y+oyX);g.lineTo(bx.x+oxX,bx.y+oyX);g.stroke();
     for(let v=0;v<=Lx+1e-6;v+=stepX){
-      const q=P(x0+v,y1,0);
+      const q=P(x0+v,EY,0);
       g.beginPath();
       g.moveTo(q.x+oxX*0.72,q.y+oyX*0.72);g.lineTo(q.x+oxX*1.28,q.y+oyX*1.28);g.stroke();
       g.textAlign="center";
       g.fillText(n2(v),q.x+oxX*2.1,q.y+oyX*2.1+3);
     }
     // edge running along Y at x = x1 (the near-right edge on screen)
-    const ay=P(x1,y0,0), by=P(x1,y1,0);
+    const ay=P(EX,y0,0), by=P(EX,y1,0);
     const nY=Math.hypot(by.x-ay.x,by.y-ay.y)||1;
     const oxY=(by.y-ay.y)/nY*OFF, oyY=-(by.x-ay.x)/nY*OFF;
     g.beginPath();
     g.moveTo(ay.x+oxY,ay.y+oyY);g.lineTo(by.x+oxY,by.y+oyY);g.stroke();
     for(let v=0;v<=Ly+1e-6;v+=stepY){
-      const q=P(x1,y0+v,0);
+      const q=P(EX,y0+v,0);
       g.beginPath();
       g.moveTo(q.x+oxY*0.72,q.y+oyY*0.72);g.lineTo(q.x+oxY*1.28,q.y+oyY*1.28);g.stroke();
       g.textAlign="center";
@@ -10296,7 +10320,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     }
     // metre labels on each axis
     g.font="bold 13px ui-monospace,monospace";
-    const mx=P(x0+Lx/2,y1,0), my=P(x1,y0+Ly/2,0);
+    const mx=P(x0+Lx/2,EY,0), my=P(EX,y0+Ly/2,0);
     g.fillText(n2(Lx)+" m",mx.x+oxX*3.4,mx.y+oyX*3.4+3);
     g.fillText(n2(Ly)+" m",my.x+oxY*3.4,my.y+oyY*3.4+3);
     g.textAlign="left";
@@ -11567,7 +11591,7 @@ function collectModel(){
           // results than it was saved with.
           gridSpacing:inp("gridSpacing"),excl05:chk("excl05")},
     display:{cells:chk("showCells"),minmax:chk("showMinMax"),dims:chk("showDims"),mhTags:chk("showMhTags"),scaleBar:chk("showScaleBar"),
-             walls:chk("roomsWall"),clip:chk("clipRooms"),detThresh:inp("detThresh"),plot3d:chk("plot3d")},
+             walls:chk("roomsWall"),clip:chk("clipRooms"),detThresh:inp("detThresh"),plot3d:chk("plot3d"),view3dFlip:chk("view3dFlip")},
     fixtures:JSON.parse(JSON.stringify(fixtures)),
     activeFixture,
     lights:JSON.parse(JSON.stringify(lights)),
@@ -11672,7 +11696,7 @@ function applyModel(m){
   setC("excl05",PL.excl05);
   setC("showCells",D.cells);setC("showMinMax",D.minmax);setC("showDims",D.dims);setC("showMhTags",D.mhTags!=null?D.mhTags:true);
   setC("showScaleBar",D.scaleBar!=null?D.scaleBar:true);
-  setC("roomsWall",D.walls);setC("clipRooms",D.clip);setV("detThresh",D.detThresh);setC("plot3d",D.plot3d);
+  setC("roomsWall",D.walls);setC("clipRooms",D.clip);setV("detThresh",D.detThresh);setC("plot3d",D.plot3d);setC("view3dFlip",!!D.view3dFlip);
   fixtures=m.fixtures||fixtures; activeFixture=m.activeFixture||(fixtures[0]&&fixtures[0].id)||1;
   linkSavedIes(fixtures);
   lights=m.lights||[]; nextLightId=m.nextLightId||(Math.max(0,...lights.map(l=>l.id))+1);

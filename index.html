@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="b4bc51e 2026-12-03T14:41:55+10:00">
+<meta name="lux-build" content="652d910 2026-12-03T15:28:13+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -2432,7 +2432,20 @@ function cutEdgeIv(a,b,c){
 function cutIvOf(r,c){return r.pts.map((a,i)=>{const v=cutEdgeIv(a,r.pts[(i+1)%r.pts.length],c);return v?[v]:[];});}
 // every point that moves with a room: its outline and the ends of its wall cuts
 function roomMovePts(r){return r.cuts&&r.cuts.length?r.pts.concat(r.cuts.flatMap(c=>[c.a,c.b])):r.pts;}
-function roomHasOpen(r){return !r.open&&((r.cuts&&r.cuts.length)||roomLinkedIds(r).length>0);}
+function roomHasOpen(r){return !r.open&&((r.cuts&&r.cuts.length)||roomLinkedIds(r).length>0||(typeof ramps!=="undefined"&&ramps.length&&rampEdgeIv(r).some(l=>l.length)));}
+// Stretches of r's edges that run along a ramp / travelator (within 0.6 m of
+// its side or end): the void edge of a lobby is an open balustrade, so it is
+// an OPENING (light leaves, nothing reflects back) rather than a wall. Metres
+// along each edge, like the other opening lists.
+function rampEdgeIv(r){
+  return r.pts.map((a,i)=>{const b=r.pts[(i+1)%r.pts.length],L=Math.hypot(b.x-a.x,b.y-a.y),out=[];if(L<0.2)return out;
+    const n=Math.max(2,Math.ceil(L/0.1));let st=null;
+    for(let k=0;k<=n;k++){const t=k/n,x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t;
+      const on=ramps.some(rp=>{const q=rampLocal(rp,x,y);return q&&q.t>-0.03&&q.t<1.03&&Math.abs(q.s)<=(+rp.w||1.6)/2+0.6;});
+      if(on&&st==null)st=t*L;if(!on&&st!=null){if(t*L-st>0.2)out.push([st,t*L]);st=null;}}
+    if(st!=null&&L-st>0.2)out.push([st,L]);
+    return out;});
+}
 // Open stretches of every edge of r (empty lists = all wall, the normal case),
 // each [t0,t1,z]: z is the SOFFIT, the underside of whatever closes the opening
 // overhead — the lower of the two ceilings. Above z the step down from the
@@ -2456,6 +2469,7 @@ function roomOpenIv(r,base){
       for(const q of rooms)if(q!==r&&!q.open&&q.cuts&&q.cuts.some(k=>k.cid===c.cid))z=Math.min(z,ceil(q));}
     cutIvOf(r,c).forEach((a,i)=>{for(const v of a)out[i].push([v[0],v[1],z]);});
   }
+  if(typeof ramps!=="undefined"&&ramps.length)rampEdgeIv(r).forEach((a,i)=>{for(const v of a)out[i].push([v[0],v[1],Infinity]);});
   // A traced outline jogs a few cm at the corners of an opening (Aura Hall/
   // Corridor: 1-3 cm edges either side of every cut). Those stubs are not wall:
   // an edge under 0.2 m touching an opening at either end opens with it.
@@ -8631,6 +8645,7 @@ function inRamp(x,y,rp){const list=rp?[rp]:ramps;for(const r of list){const q=ra
 function rampCeilAt(x,y){
   for(const r of ramps){if(r.fitCeil===false)continue;const q=rampLocal(r,x,y);
     if(!q||q.t<0||q.t>1||Math.abs(q.s)>(+r.w||1.6)/2+0.5)continue;   // 0.5 m either side: fittings along the edges count
+    if(inRoomNotRamp(x,y,r))continue;
     const t=q.t;return (+r.zb||0)+t*((+r.zt||0)-(+r.zb||0))+(+r.hb||3)+t*((+r.ht||3)-(+r.hb||3));}
   return null;
 }
@@ -8642,9 +8657,14 @@ function rampAbs(lt,f){
 }
 // Level of the ramp surface under / beside (x,y) — within 1.0 m of its edge,
 // where wall lights on the balustrade or side wall sit. null = not at a ramp.
+// A point INSIDE A ROOM but beside the walkway (the margin) belongs to the
+// room - an upper-lobby handrail run along the void edge is mounted from the
+// lobby floor, not from the slope below it (Gus 03/12/2026).
+function inRoomNotRamp(x,y,r){const q=rampLocal(r,x,y);return q&&Math.abs(q.s)>(+r.w||1.6)/2&&rooms.some(m=>pip({x,y},m.pts));}
 function rampSurfAt(x,y){
   for(const r of ramps){const q=rampLocal(r,x,y);
     if(!q||q.t<-0.02||q.t>1.02||Math.abs(q.s)>(+r.w||1.6)/2+1.0)continue;
+    if(inRoomNotRamp(x,y,r))continue;
     const t=Math.max(0,Math.min(1,q.t));return (+r.zb||0)+t*((+r.zt||0)-(+r.zb||0));}
   return null;
 }

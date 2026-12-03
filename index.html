@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="652d910 2026-12-03T15:28:13+10:00">
+<meta name="lux-build" content="36e1165 2026-12-03T15:37:20+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -10187,7 +10187,10 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     for(const st of strips){
       const D=stripPath(st);if(D.length<2)continue;
       // at a ramp the run is drawn at its height above the ramp surface (A18)
-      const zAt=q=>{const zs=ramps.length?rampSurfAt(q.x,q.y):null;return Math.max(0,(zs!=null?zs:0)+(+st.mh||0)-room.workPlane);};
+      // and inside a raised room, from that room's floor level
+      const zAt=q=>{let zs=ramps.length?rampSurfAt(q.x,q.y):null;
+        if(zs==null){const rm=rooms.find(m=>pip(q,m.pts));zs=rm?(+rm.level||0):0;}
+        return Math.max(0,zs+(+st.mh||0)-room.workPlane);};
       const Dd=[D[0]];for(let i=1;i<D.length;i++){const a=D[i-1],b=D[i],n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)/0.5));
         for(let k=1;k<=n;k++)Dd.push({x:a.x+(b.x-a.x)*k/n,y:a.y+(b.y-a.y)*k/n});}
       g.beginPath();Dd.forEach((q,i)=>{const sp=P(q.x,q.y,zAt(q));i?g.lineTo(sp.x,sp.y):g.moveTo(sp.x,sp.y);});g.stroke();

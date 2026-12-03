@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="e33afec 2026-12-03T14:37:36+10:00">
+<meta name="lux-build" content="b4bc51e 2026-12-03T14:41:55+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -785,7 +785,7 @@
       <div class="row"><span>Rooms block light (walls)</span><input type="checkbox" id="roomsWall" checked></div>
       <div class="row"><span>Plot only inside rooms</span><input type="checkbox" id="clipRooms" checked></div>
       <div class="row"><span>3D light plot in PDF report</span><input type="checkbox" id="plot3d" checked></div>
-      <div class="row" title="Turn the 3D view round 180° - e.g. to see a travelator in front of the upper floor beside it"><span>3D view from the opposite side</span><input type="checkbox" id="view3dFlip"></div>
+      <div class="row" title="Which side the 3D view looks from. Auto turns it round when a raised room (upper floor) would hide a ramp / travelator."><span>3D view from</span><select id="view3dSide"><option value="auto">Auto</option><option value="this">This side</option><option value="opp">Opposite side</option></select></div>
       <div class="note">Adds an isometric view of every room you have created — walls to ceiling height, fittings at their mounting height, and the light falling on each floor — to the exported PDF report.</div>
       <div class="row"><span>Heatmap scale</span>
         <select id="heatScale" style="width:130px;margin:0">
@@ -9708,12 +9708,24 @@ function build3DScene(){
 // Render the scene into (X,Y,BW,BH). Greyscale work-plane luminance (prints well),
 // extruded walls with the near side cut away so each room is seen from inside,
 // and fitting markers floating at their mounting height.
+// Auto: turn the view round when a raised room stands on the NEAR side of a
+// ramp (it would hide the ramp's lower part). Near = larger x+y in this view.
+function view3dFlipped(){
+  const v=$("view3dSide")?$("view3dSide").value:"auto";
+  if(v==="opp")return true;if(v==="this"||!ramps.length)return false;
+  for(const rp of ramps){const G=rampGeom(rp);if(!G)continue;const rm=(G.ax+G.bx+G.ay+G.by)/2;
+    for(const r of rooms){if(!(+r.level>0.05))continue;
+      const c=r.pts.reduce((a,q)=>a+q.x+q.y,0)/r.pts.length;
+      const hw=(+rp.w||1.6)/2,cx=r.pts.reduce((a,q)=>a+q.x,0)/r.pts.length,cy=r.pts.reduce((a,q)=>a+q.y,0)/r.pts.length;
+      const q=rampLocal(rp,cx,cy);if(q&&q.t>-0.1&&q.t<1.1&&c>rm)return true;}}
+  return false;
+}
 function drawScene3D(g,X,Y,BW,BH,scene){
   const {regs,x0,y0,x1,y1,room,wallH}=scene;
   // VIEW FROM THE OPPOSITE SIDE (03/12/2026): the plan turned 180°. Depth in
   // this painter is x+y; turned round it is the negative, so the sort runs the
   // other way (SG), near-side walls swap, blocks show their other two faces.
-  const FL=!!($("view3dFlip")&&$("view3dFlip").checked), SG=FL?-1:1;
+  const FL=view3dFlipped(), SG=FL?-1:1;
   const {grid,nx,ny}=result,L=room.length,W=room.width;
   // Display sampling: bilinear between engine cell centres (smooth, not blocky),
   // and a cell whose centre is INSIDE a block (0 lx: not a measurable position)
@@ -11620,7 +11632,7 @@ function collectModel(){
           // results than it was saved with.
           gridSpacing:inp("gridSpacing"),excl05:chk("excl05")},
     display:{cells:chk("showCells"),minmax:chk("showMinMax"),dims:chk("showDims"),mhTags:chk("showMhTags"),scaleBar:chk("showScaleBar"),
-             walls:chk("roomsWall"),clip:chk("clipRooms"),detThresh:inp("detThresh"),plot3d:chk("plot3d"),view3dFlip:chk("view3dFlip")},
+             walls:chk("roomsWall"),clip:chk("clipRooms"),detThresh:inp("detThresh"),plot3d:chk("plot3d"),view3dSide:inp("view3dSide")},
     fixtures:JSON.parse(JSON.stringify(fixtures)),
     activeFixture,
     lights:JSON.parse(JSON.stringify(lights)),
@@ -11725,7 +11737,7 @@ function applyModel(m){
   setC("excl05",PL.excl05);
   setC("showCells",D.cells);setC("showMinMax",D.minmax);setC("showDims",D.dims);setC("showMhTags",D.mhTags!=null?D.mhTags:true);
   setC("showScaleBar",D.scaleBar!=null?D.scaleBar:true);
-  setC("roomsWall",D.walls);setC("clipRooms",D.clip);setV("detThresh",D.detThresh);setC("plot3d",D.plot3d);setC("view3dFlip",!!D.view3dFlip);
+  setC("roomsWall",D.walls);setC("clipRooms",D.clip);setV("detThresh",D.detThresh);setC("plot3d",D.plot3d);setV("view3dSide",D.view3dSide||(D.view3dFlip?"opp":"auto"));
   fixtures=m.fixtures||fixtures; activeFixture=m.activeFixture||(fixtures[0]&&fixtures[0].id)||1;
   linkSavedIes(fixtures);
   lights=m.lights||[]; nextLightId=m.nextLightId||(Math.max(0,...lights.map(l=>l.id))+1);

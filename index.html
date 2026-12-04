@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="de39333 2026-12-04T10:14:20+10:00">
+<meta name="lux-build" content="1315e76 2026-12-04T10:23:54+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -1549,10 +1549,10 @@ const FITTING_LIB=[
  {code:"RL-DUKE-6",name:"RL-DUKE-6 ANTI-CORROSIVE LED SUPER SLIM UP/DOWN WALL LIGHT (R6075)",watts:5.51,lumens:571,cct:4000,beam:180,shape:"wall",iesId:"RL-DUKE-6",rl:"DUKE-6",mountH:1.8},
  {code:"RL-DUKE-10",name:"RL-DUKE-10 ANTI-CORROSIVE LED SUPER SLIM UP/DOWN WALL LIGHT (R6076)",watts:9.06,lumens:926,cct:4000,beam:180,shape:"wall",iesId:"RL-DUKE-10",rl:"DUKE-10",mountH:1.8},
  {code:"RL-BANGALOW",name:"RL-BANGALOW LED DIMMABLE CYLINDER SPOTLIGHT (R2595)",watts:11.6,lumens:893,cct:4000,beam:59,shape:"downlight",iesId:"RL-BANGALOW",rl:"BANGALOW",mountH:2.7},
- {code:"RL-HUNTER-10",name:"RL-HUNTER-10 ANTI-CORROSION LED 12V GARDEN SPOT LIGHT (R6010)",watts:10.5,lumens:831,cct:3000,beam:60,shape:"downlight",iesId:"RL-HUNTER-10",rl:"HUNTER-10",mountH:0.4},
- {code:"RL-HUNTER-6",name:"RL-HUNTER-6 ANTI-CORROSION LED 12V GARDEN SPOT LIGHT (R6007)",watts:6,lumens:448,cct:3000,beam:61,shape:"downlight",iesId:"RL-HUNTER-6",rl:"HUNTER-6",mountH:0.4},
- {code:"RL-DAKOTA",name:"RL-DAKOTA LED 12VDC GARDEN SPOT LIGHT (R6015)",watts:4.87,lumens:313,cct:4000,beam:36,shape:"downlight",iesId:"RL-DAKOTA",rl:"DAKOTA",mountH:0.4},
- {code:"RL-BENTLEY",name:"RL-BENTLEY LED 12VDC GARDEN SPOT LIGHT (R6011)",watts:10,lumens:669,cct:4000,beam:28,shape:"downlight",iesId:"RL-BENTLEY",rl:"BENTLEY",mountH:0.4},
+ {code:"RL-HUNTER-10",name:"RL-HUNTER-10 ANTI-CORROSION LED 12V GARDEN SPOT LIGHT (R6010)",watts:10.5,lumens:831,cct:3000,beam:60,shape:"downlight",iesId:"RL-HUNTER-10",rl:"HUNTER-10",mountH:2.7},
+ {code:"RL-HUNTER-6",name:"RL-HUNTER-6 ANTI-CORROSION LED 12V GARDEN SPOT LIGHT (R6007)",watts:6,lumens:448,cct:3000,beam:61,shape:"downlight",iesId:"RL-HUNTER-6",rl:"HUNTER-6",mountH:2.7},
+ {code:"RL-DAKOTA",name:"RL-DAKOTA LED 12VDC GARDEN SPOT LIGHT (R6015)",watts:4.87,lumens:313,cct:4000,beam:36,shape:"downlight",iesId:"RL-DAKOTA",rl:"DAKOTA",mountH:2.7},
+ {code:"RL-BENTLEY",name:"RL-BENTLEY LED 12VDC GARDEN SPOT LIGHT (R6011)",watts:10,lumens:669,cct:4000,beam:28,shape:"downlight",iesId:"RL-BENTLEY",rl:"BENTLEY",mountH:2.7},
  {code:"RL-NEOFLEX",name:"RL-NEOFLEX LED DUAL POWERED SIDE BEND NEOFLEX (R2321)",watts:9.58,lumens:549,cct:3000,beam:113,shape:"strip",iesId:"RL-NEOFLEX",rl:"RAPID NEOFLEX",widM:0.012,mountH:2.4},
  {code:"RL-R2331",name:"RL-R2331 24VDC LED STRIP LIGHT (R2331)",watts:4.36,lumens:417,cct:3000,beam:116,shape:"strip",iesId:"RL-R2331",rl:"R2331",widM:0.012,mountH:2.4},
  {code:"RL-R2332",name:"RL-R2332 24VDC LED STRIP LIGHT (R2332)",watts:9.62,lumens:876,cct:3000,beam:114,shape:"strip",iesId:"RL-R2332",rl:"R2332",widM:0.012,mountH:2.4},
@@ -6900,13 +6900,13 @@ function renderFixtures(){
         im.title="Rapid LED "+rl+((RL_INFO[rl]||{}).model?" ("+RL_INFO[rl].model+")":"");st.appendChild(im);}
       t.textContent=has?(f.photoMode==="param"?"✓ IES loaded ("+f.iesId+") — but set to Parametric below"
         :rl?(f.photoMode==="scale"?"✓ IES: Rapid LED "+rl+" — stand-in optic, scaled to this fitting's lumens":"✓ IES: Rapid LED "+rl+" — measured, as tested")
-        :"✓ IES loaded ("+f.iesId+") — measured photometry")
+        :"✓ IES: "+(iesMaker(f.iesId)||"maker not stated")+" ("+f.iesId+") — measured photometry")
         :avail?"✗ Not linked — an IES file for "+f.code+" is loaded ("+avail+")"
         :"✗ No IES file — lumens + beam° (parametric, indicative)";
       st.appendChild(t);
       if(avail){const b=document.createElement("button");b.className="btn sm";b.textContent="Link IES";
         b.title="Use the measured photometry in "+avail+" for this fitting";
-        b.onclick=e=>{e.stopPropagation();withUndo(()=>{f.iesId=avail;f.photoMode="ies";dropNoIes(f);const d=IES_LIB[avail];if(d.computedFlux>0)f.lumens=+(+d.computedFlux).toFixed(1);});renderFixtures();refresh();};
+        b.onclick=e=>{e.stopPropagation();withUndo(()=>{linkIesFromLib(f);});renderFixtures();refresh();};
         st.appendChild(b);}
       card.appendChild(st);
     }
@@ -7075,7 +7075,7 @@ $("libSel").addEventListener("change",libIesNote);libIesNote();
     items.forEach((l,i)=>{const f=fam(l.code);if(f!==g){g=f;h+=`<div class="lg">${esc(f)}${FAM[f]?" · "+esc(FAM[f]):""}</div>`;}
       const ies=iesFor(l.code);
       const im=l.rl&&RL_IMG[l.rl];
-      h+=`<div class="li${i===on?" on":""}" data-i="${i}"><span class="ph${im?"":" none"}">${im?`<img src="${im}" alt="">`:""}</span><b>${esc(l.code)}</b><span class="nm">${esc(l.name.replace(l.code+" ","").replace(/\s*—\s*NO IES\b/i,""))}</span><span class="w">${+(+l.watts).toFixed(1)}${l.shape==="strip"?" W/m":" W"}</span><span class="ies${ies?" y":""}">${Math.round(l.lumens)}${l.shape==="strip"?" lm/m":" lm"} · ${l.beam}° · ${l.cct||""}K · ${ies?(l.rl?(l.photoMode==="scale"?"✓ IES: Rapid LED "+esc(l.rl)+" (stand-in optic, scaled)":"✓ IES: Rapid LED "+esc(l.rl)):"✓ IES loaded"):"parametric — no IES yet"}</span></div>`;});
+      h+=`<div class="li${i===on?" on":""}" data-i="${i}"><span class="ph${im?"":" none"}">${im?`<img src="${im}" alt="">`:""}</span><b>${esc(l.code)}</b><span class="nm">${esc(l.name.replace(l.code+" ","").replace(/\s*—\s*NO IES\b/i,""))}</span><span class="w">${+(+l.watts).toFixed(1)}${l.shape==="strip"?" W/m":" W"}</span><span class="ies${ies?" y":""}">${Math.round(l.lumens)}${l.shape==="strip"?" lm/m":" lm"} · ${l.beam}° · ${l.cct||""}K · ${ies?(l.rl?(l.photoMode==="scale"?"✓ IES: Rapid LED "+esc(l.rl)+" (stand-in optic, scaled)":"✓ IES: Rapid LED "+esc(l.rl)):"✓ IES: "+esc(iesMaker(ies)||"maker not stated")+" "+esc(ies)):"parametric — no IES yet"}</span></div>`;});
     drop.innerHTML=h||`<div class="empty">No fitting matches “${esc(inp.value)}”.</div>`;
     drop.hidden=false;
     const a=drop.querySelector(".li.on");if(a)a.scrollIntoView({block:"nearest"});
@@ -11735,6 +11735,28 @@ function collectModel(){
 // a file named after its own code. Never overrides a file already chosen, and
 // never touches mounting height or position. Returns the codes it linked.
 // "— NO IES" in a name is stale once a file is linked
+// Link a fitting to the IES its library entry names, the way the library
+// means it: "scale" (a stand-in supplier optic: its SHAPE, this fitting's own
+// lumens) or "ies" (the product's own file: its flux replaces the lumens).
+function linkIesFromLib(f){
+  const id=iesFor(f.code);if(!id)return false;
+  const lib=FITTING_LIB.find(x=>x.code===String(f.code||"").toUpperCase());
+  f.iesId=id;f.photoMode=lib&&lib.photoMode?lib.photoMode:"ies";
+  if(lib&&lib.rl)f.rl=lib.rl;
+  if(f.photoMode==="ies"){const d=IES_LIB[id];if(d.computedFlux>0)f.lumens=+(+d.computedFlux).toFixed(1);}
+  dropNoIes(f);return true;
+}
+// Who made an IES file: Rapid LED for RL-*, else the file's own [MANUFAC]
+// line, normalised. A few files leave it blank; where the product code is
+// plainly Greenlux's (GBHIL HILUX, the YMLED catenaries beside EC1) it is set.
+const IES_MAKER_FIX={EC2:"Greenlux","EC2.1":"Greenlux",HILUX100:"Greenlux"};
+function iesMaker(id){
+  if(!id)return "";id=String(id).toUpperCase();
+  if(/^RL-/.test(id))return "Rapid LED";if(IES_MAKER_FIX[id])return IES_MAKER_FIX[id];
+  const raw=(typeof IES_RAW!=="undefined"&&IES_RAW[id])||"",m=raw.match(/\[MANUFAC\]([^\r\n]*)/i),v=m?m[1].trim():"";
+  if(!v)return "";if(/greenlux/i.test(v))return "Greenlux";if(/rapid/i.test(v))return "Rapid LED";if(/^DNS/i.test(v))return "DNS";
+  return v.replace(/\s+(pty|ltd|llc|lighting|inc)\b.*$/i,"").trim();
+}
 function dropNoIes(f){f.name=String(f.name||"").replace(/\s*—\s*NO IES\b/i,"");}
 // The measured file a code would use: its catalogue entry's iesId, else a file
 // named after the code itself. Null = no IES loaded for it (parametric).
@@ -11812,6 +11834,12 @@ function applyModel(m){
   setC("showScaleBar",D.scaleBar!=null?D.scaleBar:true);
   setC("roomsWall",D.walls);setC("clipRooms",D.clip);setV("detThresh",D.detThresh);setC("plot3d",D.plot3d);setV("view3dSide",D.view3dSide||(D.view3dFlip?"opp":"auto"));
   fixtures=m.fixtures||fixtures; activeFixture=m.activeFixture||(fixtures[0]&&fixtures[0].id)||1;
+  // A model saved before a fitting's IES existed: link it now, the library's
+  // way (stand-in optics keep their lumens). A type the user pinned to its own
+  // spec (keepSpec) or deliberately set to parametric is left alone.
+  {const done=[];for(const f of fixtures){if(f.keepSpec||f.photoMode==="param"||(f.iesId&&typeof IES_LIB!=="undefined"&&IES_LIB[f.iesId]))continue;
+      if(linkIesFromLib(f))done.push(f.code);}
+    if(done.length)setTimeout(()=>{try{fileToast("IES linked on open: "+done.join(", "));}catch(_){}},600);}
   linkSavedIes(fixtures);
   lights=m.lights||[]; nextLightId=m.nextLightId||(Math.max(0,...lights.map(l=>l.id))+1);
   rooms=m.rooms||[]; nextRoomId=m.nextRoomId||(Math.max(0,...rooms.map(r=>r.id),0)+1);

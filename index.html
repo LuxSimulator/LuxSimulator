@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="9bda6c9 2026-12-09T07:58:14+10:00">
+<meta name="lux-build" content="e416f97 2026-12-09T08:04:11+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -6921,7 +6921,26 @@ function renderFixtures(){
       wl.style.cssText="display:flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;cursor:pointer";
       const wc=document.createElement("input");wc.type="checkbox";wc.checked=f.shape==="poleWall";wc.style.margin="0";
       wl.onclick=e=>e.stopPropagation();
-      wc.onchange=()=>{f.shape=wc.checked?"poleWall":"pole";renderFixtures();refresh();};
+      // More than one placed: ask, same pattern as the number fields. OK = every
+      // placed one. Cancel = only the selected ones of this type, if any are
+      // selected, else only future placements; the rest fork off to a copy of
+      // the type that keeps the old mounting.
+      wc.onchange=()=>{
+        const to=wc.checked?"poleWall":"pole",was=f.shape,lab=wc.checked?"wall mounted":"on its own pole";
+        const mine=lights.filter(l=>l.fixtureId===f.id);
+        if(mine.length>1){
+          const sel=mine.filter(l=>selSet.L.has(l.id)||l.id===selected);
+          const part=sel.length&&sel.length<mine.length;
+          const all=confirm(`Make ALL ${mine.length} "${f.code||f.name}" placed in this design ${lab}?\n\nOK = apply to all ${mine.length}.\nCancel = `+(part?`only the ${sel.length} selected; the rest stay as they are.`:`keep the placed ones as they are; only new placements are ${lab}.`));
+          if(!all){
+            const keep=part?sel:mine;           // lights that get the NEW mounting (part) or keep the OLD one
+            const g=Object.assign({},f);g.id=Math.max(0,...fixtures.map(x=>x.id))+1;
+            if(part){g.shape=to;g.name=f.name+(wc.checked?" (wall mounted)":" (pole)");fixtures.push(g);for(const l of keep)l.fixtureId=g.id;}
+            else{g.shape=was;g.name=f.name+" (existing)";fixtures.push(g);for(const l of keep)l.fixtureId=g.id;f.shape=to;}
+            renderFixtures();refresh();return;
+          }
+        }
+        f.shape=to;renderFixtures();refresh();};
       wl.appendChild(wc);wl.appendChild(document.createTextNode("wall mounted"));shapeRow.appendChild(wl);
     }
     const grid=document.createElement("div");grid.className="fx-grid";

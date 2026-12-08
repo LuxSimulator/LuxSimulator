@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="7d726b7 2026-12-09T07:54:08+10:00">
+<meta name="lux-build" content="9108d5e 2026-12-09T07:56:39+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -1386,6 +1386,11 @@ const FITTING_LIB=[
  // the same frame as CAL80, so C0 runs along the arm and no cOffset is needed.
  {code:"PL2-T3",name:"PL2-T3 Calipso 80W Streetlight (Type III)",watts:89.9,lumens:14224.1,cct:4000,beam:90,shape:"pole", diaM:0.35, mountH:6, iesId:"CALIPSO80-T3"},
  {code:"PL2-T4",name:"PL2-T4 Calipso 80W Streetlight (Type IV)",watts:89.1,lumens:13576.3,cct:4000,beam:90,shape:"pole", diaM:0.35, mountH:6, iesId:"CALIPSO80-T4"},
+ // Wall-mounted Calipso (bracket on the building, no mast in 3D). Same optic;
+ // its throw centroid sits at C9-15, i.e. C0 = forward, which is what poleWall
+ // aiming assumes (wallThrow 0), so no cOffset.
+ {code:"PL2-T3W",name:"PL2-T3W Calipso 80W Streetlight (Type III, wall mounted)",watts:89.9,lumens:14224.1,cct:4000,beam:90,shape:"poleWall", diaM:0.35, mountH:6, iesId:"CALIPSO80-T3"},
+ {code:"PL2-T4W",name:"PL2-T4W Calipso 80W Streetlight (Type IV, wall mounted)",watts:89.1,lumens:13576.3,cct:4000,beam:90,shape:"poleWall", diaM:0.35, mountH:6, iesId:"CALIPSO80-T4"},
  // Sabre grille linear (GWSAB-30W-SM-BB), luminous 865 x 20 mm, 55 deg.
  {code:"ED1.1",name:"ED1.1 Linear grille (Greenlux Sabre GWSAB-30W 55° 3000K)",watts:30,lumens:2696.8,cct:3000, beam:55, shape:"batten", lenM:0.865, widM:0.045, iesId:"ED1.1"},
  // 48 V magnetic track modules (Greenlux GKSMLL flood / GKSMS spot).

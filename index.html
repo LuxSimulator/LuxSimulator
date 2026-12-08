@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="e416f97 2026-12-09T08:04:11+10:00">
+<meta name="lux-build" content="091be19 2026-12-09T08:07:39+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -2895,7 +2895,12 @@ function compute(){
   // the interpolated read in assessRegion0 every room is within 0.4% of a 0.1 m
   // reference. Costs ~3x the exact pass on such a plate (0.36 -> 1.3 s, Zone B);
   // small plots are already finer and are untouched.
-  const res=fastPreview?resBudget:Math.min(resOld,resBudget,Math.max(0.1,assessSpacing()/2));
+  // Interactive edits (computeQuick) take the budget grid now and leave the sp/2
+  // grid to the deferred fine pass (scheduleFine), see refresh().
+  const resFine=Math.max(0.1,assessSpacing()/2),resBase=Math.min(resOld,resBudget);
+  const deferred=!fastPreview&&_deferFine&&resFine<resBase;
+  if(!fastPreview){if(deferred)scheduleFine();else if(_fineT){clearTimeout(_fineT);_fineT=0;}}
+  const res=fastPreview?resBudget:deferred?resBase:Math.min(resBase,resFine);
   const nx=Math.max(2,Math.round(L/res)),ny=Math.max(2,Math.round(W/res));
   const grid=new Float32Array(nx*ny);
   // room boundaries as walls: a cell only receives light from sources in its own
@@ -6744,7 +6749,17 @@ function updateStats(){
     $("readout").textContent=`${lights.length} fittings · ${totalW.toFixed(0)} W · ${(room.length*room.width).toFixed(1)} m²`;
   }
 }
-function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();compute();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(typeof renderRamps==="function")renderRamps();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
+// Deferred fine pass (09/12/2026). The sp/2 grid cap in compute() costs ~3x on
+// a big plate (Zone B: 0.4 -> 1.2 s), and paying it on EVERY edit made the app
+// lag. Interactive edits now compute on the budget grid at once, and the fine
+// grid runs once, 450 ms after the last edit. Anything that reports a number
+// (PDF, CSV, DXF) calls ensureFine() first. compute() called directly (golden,
+// scripts) is always fine.
+var _deferFine=false,_forceFine=false,_fineT=0; // var: compute() may run before this line on load
+function computeQuick(){_deferFine=!_forceFine;try{compute();}finally{_deferFine=false;}}
+function scheduleFine(){clearTimeout(_fineT);_fineT=setTimeout(()=>{_fineT=0;if(fastPreview)return scheduleFine();_forceFine=true;try{refresh();}finally{_forceFine=false;}},450);}
+function ensureFine(){if(_fineT){clearTimeout(_fineT);_fineT=0;compute();updateStats();}}
+function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();computeQuick();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(typeof renderRamps==="function")renderRamps();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
 
 // ---------------- undo / redo ----------------
 // Snapshot-based: every reversible action stores the whole editable state as one
@@ -7877,7 +7892,7 @@ cv.addEventListener("pointermove",e=>{
 });
 // Leave preview mode and recompute exactly. Called whenever an interaction ends.
 function endFastPreview(){
-  if(fastPreview){fastPreview=false;compute();updateStats();}
+  if(fastPreview){fastPreview=false;computeQuick();updateStats();}
   draw();
 }
 cv.addEventListener("pointerup",()=>{
@@ -10740,6 +10755,7 @@ function rptFooter(g,pageNo,pages){
 }
 
 function buildReportPages(){
+  ensureFine();
   const{W,H,MG,CW,F,font}=RPT;
   const room=roomVals(),t=targetVal();
   const brk=roomBreakdown();
@@ -11735,10 +11751,12 @@ function buildDxf(){
   return out.join("\r\n")+"\r\n";
 }
 $("exportDxf").onclick=()=>{
+  ensureFine();
   const blob=new Blob([buildDxf()],{type:"application/dxf"});
   saveBlobAs(blob,exportBaseName()+".dxf","dxf").catch(err=>alert("DXF save failed: "+(err&&err.message?err.message:err)));
 };
 $("exportCsv").onclick=()=>{
+  ensureFine();
   let csv="No.,Fitting,Watts,Lumens,Beam(deg),CCT(K),Mount(m),X(m),Y(m),Rot(deg)\r\n";
   lights.forEach((l,i)=>{
     const f=fixtures.find(x=>x.id===l.fixtureId)||{};

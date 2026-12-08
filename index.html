@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="e063e38 2026-12-08T21:42:40+10:00">
+<meta name="lux-build" content="2e6c78f 2026-12-09T07:36:19+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -785,7 +785,7 @@
       <div class="row"><span>Min / max markers</span><input type="checkbox" id="showMinMax" checked></div>
       <div class="row"><span>Fitting spacing dims</span><input type="checkbox" id="showDims" checked></div>
       <div class="row"><span>Mounting heights on tags</span><input type="checkbox" id="showMhTags" checked></div>
-      <div class="row"><span title="Graphic scale bar + what the plan was calibrated to. Calibrate Bluebeam on the bar to measure off the exported report.">Scale bar &amp; calibration</span><input type="checkbox" id="showScaleBar" checked></div>
+      <div class="row"><span title="Graphic scale bar + what the plan was calibrated to, printed on the PDF report plan (not shown over the working plane). Calibrate Bluebeam on the bar to measure off the exported report.">Scale bar on report</span><input type="checkbox" id="showScaleBar" checked></div>
       <div class="row"><span>Rooms block light (walls)</span><input type="checkbox" id="roomsWall" checked></div>
       <div class="row"><span>Plot only inside rooms</span><input type="checkbox" id="clipRooms" checked></div>
       <div class="row"><span>3D light plot in PDF report</span><input type="checkbox" id="plot3d" checked></div>
@@ -1968,7 +1968,17 @@ const PRESETS=[
   {grp:4,label:"Outdoor — loading / unloading, forklift — 40 lx",lux:40,open:true,wp:0,o5:[5,5],ref:"AS/NZS 1680.5:2012 Table 3.1 loading and unloading, forklift"},
   {grp:4,label:"Outdoor — storage, pedestrians + through traffic — 20 lx",lux:20,open:true,wp:0,o5:[2.5,7],ref:"AS/NZS 1680.5:2012 Table 3.1 general storage, pedestrian access with through traffic"},
   {grp:4,label:"Outdoor — storage, inducted pedestrians only — 10 lx",lux:10,open:true,wp:0,o5:[1,7],ref:"AS/NZS 1680.5:2012 Table 3.1 general storage, pedestrian access (site-inducted only)"},
-  {grp:4,label:"Outdoor — storage, no pedestrian access — 5 lx",lux:5,open:true,wp:0,o5:[1,10],ref:"AS/NZS 1680.5:2012 Table 3.1 general storage, no pedestrian access"}
+  {grp:4,label:"Outdoor — storage, no pedestrian access — 5 lx",lux:5,open:true,wp:0,o5:[1,10],ref:"AS/NZS 1680.5:2012 Table 3.1 general storage, no pedestrian access"},
+  // AS/NZS 1158.3.1 Category P (PR) — local / private roads (09/12/2026, Gus).
+  // Criteria: average horizontal Eh, point minimum Eh and uniformity
+  // Ue = Emax/Eavg <= 10, all at ground level, direct light only (open area).
+  // Figures are the 2005 edition's P1-P5; the 2020 edition renamed them PR and
+  // adjusted some values, so the ref says to confirm against the current table.
+  {grp:5,label:"Private / local road P1 (PR1) — 7 lx",lux:7,open:true,wp:0,o5:[2,10],std:"AS/NZS 1158.3.1 Cat. P1",ref:"AS/NZS 1158.3.1 Category P1 local road: Eavg 7, Emin 2 lx, Ue <= 10 (2005 values - confirm current edition)"},
+  {grp:5,label:"Private / local road P2 (PR2) — 3.5 lx",lux:3.5,open:true,wp:0,o5:[0.7,10],std:"AS/NZS 1158.3.1 Cat. P2",ref:"AS/NZS 1158.3.1 Category P2 local road: Eavg 3.5, Emin 0.7 lx, Ue <= 10 (2005 values - confirm current edition)"},
+  {grp:5,label:"Private / local road P3 (PR3) — 1.75 lx",lux:1.75,open:true,wp:0,o5:[0.3,10],std:"AS/NZS 1158.3.1 Cat. P3",ref:"AS/NZS 1158.3.1 Category P3 local road: Eavg 1.75, Emin 0.3 lx, Ue <= 10 (2005 values - confirm current edition)"},
+  {grp:5,label:"Private / local road P4 (PR4) — 0.85 lx",lux:0.85,open:true,wp:0,o5:[0.14,10],std:"AS/NZS 1158.3.1 Cat. P4",ref:"AS/NZS 1158.3.1 Category P4 local road: Eavg 0.85, Emin 0.14 lx, Ue <= 10 (2005 values - confirm current edition)"},
+  {grp:5,label:"Private / local road P5 (PR5) — 0.5 lx",lux:0.5,open:true,wp:0,o5:[0.07,10],std:"AS/NZS 1158.3.1 Cat. P5",ref:"AS/NZS 1158.3.1 Category P5 local road: Eavg 0.5, Emin 0.07 lx, Ue <= 10 (2005 values - confirm current edition)"}
 ];
 // NCC 2022 Volume One, Section J, Part J7, Table J7D3a "Maximum illumination
 // power density" — transcribed from the ABCB's own NCC site (ncc.abcb.gov.au,
@@ -2046,7 +2056,7 @@ const PRESET_ORDER=PRESETS.map((p,i)=>i).sort((a,b)=>
   (PRESETS[a].sort==null?50:PRESETS[a].sort)-(PRESETS[b].sort==null?50:PRESETS[b].sort)||a-b);
 // Dropdown sections (preset.grp). 0 = the original quick picks.
 const PRESET_GRPS=["Common","AS/NZS 1680.2.1 Table D1 — circulation & general areas","AS/NZS 1680.2.2 Table E1 — offices",
-  "AS/NZS 1680.1 Table 3.1 — class of task","AS/NZS 1680.5 Table 3.1 — outdoor workplaces"];
+  "AS/NZS 1680.1 Table 3.1 — class of task","AS/NZS 1680.5 Table 3.1 — outdoor workplaces","AS/NZS 1158.3.1 Category P — private / local roads"];
 // Fill a <select> with the room types, grouped. skipNull leaves out "Custom".
 function fillPresetSelect(sel,skipNull){
   let og=null,cur=-1;
@@ -2628,7 +2638,7 @@ function wpVaries(){return rooms.some(r=>Math.abs(roomWp(r)-roomVals().workPlane
 // circulation); a room with no type falls back to the lux, and says so.
 function u0Target(r){
   const p=r&&r.roomType!==""&&r.roomType!=null?PRESETS[+r.roomType]:null;
-  if(p&&p.o5)return{u0:null,emin:p.o5[0],umax:p.o5[1],cls:"AS/NZS 1680.5:2012 Table 3.1"};
+  if(p&&p.o5)return{u0:null,emin:p.o5[0],umax:p.o5[1],cls:p.std||"AS/NZS 1680.5:2012 Table 3.1"};
   if(r&&r.open)return null;
   if(r&&r.task)return{u0:0.7,cls:"(c) task — over the task area"};
   if(p&&p.u3==="c")return{u0:0.3,cls:"(a) circulation space — along the route of travel"};
@@ -6451,7 +6461,10 @@ function draw(){
   }
   ctx.restore();
   drawRulers(room);
-  if(!$("showScaleBar")||$("showScaleBar").checked)drawScaleBar(room);
+  // The scale bar belongs on the printed sheet (Bluebeam calibrates on it), not
+  // over the working plane where it hides the plot (09/12/2026, Gus): drawn only
+  // when rendering the report plan. The tick-box now governs the report.
+  if(printPlan&&(!$("showScaleBar")||$("showScaleBar").checked))drawScaleBar(room);
 
   // UNCALIBRATED WATERMARK. The toolbar pill covers the person driving the tool,
   // but a plan gets screenshotted, pasted into an email and exported to PDF, and
@@ -11047,7 +11060,7 @@ function buildReportPages(){
         if(nPar)q.push(`${nPar} parametric (no IES)`);
         return q.join(" · ")+rlT;
       })()],
-      ["UNIFORMITY BASIS",rooms.some(r=>{const t=u0Target(r);return t&&t.u0==null;})?"AS/NZS 1680.1 Table 3.2; 1680.5 Table 3.1":"AS/NZS 1680.1 Table 3.2"],
+      ["UNIFORMITY BASIS",["AS/NZS 1680.1 Table 3.2"].concat(rooms.some(r=>{const t=u0Target(r);return t&&t.u0==null&&!/1158/.test(t.cls);})?["1680.5 Table 3.1"]:[],rooms.some(r=>{const t=u0Target(r);return t&&/1158/.test(t.cls||"");})?["1158.3.1 Cat. P (Ue = Emax/Eavg)"]:[]).join("; ")],
       ["NCC J7 ALLOWANCE",hasLpd?`${n2(jcR.lpd)} / ${n2(maxLpd)} W/m² ${jcR.pass?"✓":"✗"}${jcR.override?" (override)":""}`:"no J7D3 limit applies"],
     ];
     // The open-area caveat survives the prose it used to live in. It is not

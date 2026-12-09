@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="c170291 2026-12-09T11:42:49+10:00">
+<meta name="lux-build" content="4248ad5 2026-12-09T12:28:47+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -5676,7 +5676,8 @@ function draw(){
     // including on the report, where the font is set for the printed page.
     // HALF the old size and denser, per Gus (19/11/2026): small grey figures,
     // more of them. Only the figures; tags and other labels keep their sizes.
-    const fpx=printPlan?printPlan.labelPx*0.5:(es>=30?10:9)*0.75;   // screen a little larger, to spot shortfalls
+    // +20% and darker grey, per Gus (09/12/2026), screen and report alike.
+    const fpx=(printPlan?printPlan.labelPx*0.5:(es>=30?10:9)*0.75)*1.2;   // screen a little larger, to spot shortfalls
     ctx.font=fpx+"px ui-monospace,monospace";
     // DENSER, per Gus. Spacing was sized for a 4-digit figure in whole metres
     // only, so a 0-300 lx plan got half the figures it has room for. Now sized
@@ -5728,7 +5729,7 @@ function draw(){
         // they are quieter than the black symbols and tags. Grey on a soft white
         // halo everywhere (screen and print), which reads over every part of the
         // ramp and over an underlay, unlike the old white-or-black flip.
-        ctx.fillStyle=printPlan?"#5a5f66":"rgba(70,74,82,0.9)";
+        ctx.fillStyle=printPlan?"#3a3e44":"rgba(42,45,51,0.95)";
         ctx.strokeStyle=printPlan?"rgba(255,255,255,0.85)":"rgba(255,255,255,0.55)";
         ctx.lineWidth=Math.max(1.2,fpx*0.28);   // halo scales with the smaller font
         ctx.lineJoin="round";                   // miter joins spiked off the "4"

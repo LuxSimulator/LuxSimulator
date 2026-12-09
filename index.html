@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="4248ad5 2026-12-09T12:28:47+10:00">
+<meta name="lux-build" content="9a9888c 2026-12-09T12:30:28+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -5676,8 +5676,9 @@ function draw(){
     // including on the report, where the font is set for the printed page.
     // HALF the old size and denser, per Gus (19/11/2026): small grey figures,
     // more of them. Only the figures; tags and other labels keep their sizes.
-    // +20% and darker grey, per Gus (09/12/2026), screen and report alike.
-    const fpx=(printPlan?printPlan.labelPx*0.5:(es>=30?10:9)*0.75)*1.2;   // screen a little larger, to spot shortfalls
+    // 15% SMALLER (so more figures fit) and darker grey, per Gus (09/12/2026),
+    // screen and report alike.
+    const fpx=(printPlan?printPlan.labelPx*0.5:(es>=30?10:9)*0.75)*0.85;   // screen a little larger, to spot shortfalls
     ctx.font=fpx+"px ui-monospace,monospace";
     // DENSER, per Gus. Spacing was sized for a 4-digit figure in whole metres
     // only, so a 0-300 lx plan got half the figures it has room for. Now sized

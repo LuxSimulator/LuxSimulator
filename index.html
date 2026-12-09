@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="9a9888c 2026-12-09T12:30:28+10:00">
+<meta name="lux-build" content="1914174 2026-12-09T18:27:32+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -3210,6 +3210,57 @@ function compute(){
   let gS=null;
   if(gPre){gS=new Float32Array(grid.length);for(let i=0;i<grid.length;i++)gS[i]=(grid[i]-gPre[i])*room.mf;}
   for(let i=0;i<grid.length;i++)grid[i]*=room.mf;
+  // EXACT DIRECT AT ANY POINT (09/12/2026). The assessment grid used to read the
+  // calc grid by interpolation only. Where light falls off steeply - the base of
+  // a wall under a forward-throw wall pack - that read up to 9% high: Aura
+  // Zone B dock Emin 5.40 lx at 0.5 m cells, 5.07 at 0.25, 4.96 at 0.125 (true
+  // ~4.9, a FAIL shown as a pass). dirAt evaluates the maintained DIRECT
+  // illuminance at (px,py) with exactly the scatter loop's rules (cutoff radius,
+  // room walls / zones, per-room plane, furniture and ramp shadows, aim, IES,
+  // cOffset, cos^m); idx is an engine cell in the same room, for the room and
+  // plane lookups. assessRegion0 adds (dirAt(point) - interpolated dirAt of the
+  // cells it read), so the direct part of every assessed figure is exact and
+  // only the smooth inter-reflected part stays interpolated.
+  // KEEP IN STEP with the scatter loop above (golden G41 checks dirAt at cell
+  // centres equals the grid's direct field).
+  const dirAt=(px,py,idx)=>{
+    let E=0;
+    for(const s of srcs){
+      if(!wpArr&&s.mh-room.workPlane<=0)continue;
+      const dx=px-s.x, dy=py-s.y, r2=dx*dx+dy*dy;
+      if(r2>s.rCut*s.rCut)continue;
+      if(walls&&s.room!==cellRoomArr[idx]){
+        if(!zoneOf||s.room<0||cellRoomArr[idx]<0||zoneOf[s.room]!==zoneOf[cellRoomArr[idx]])continue;
+        const zc=wpArr?wpArr[idx]:room.workPlane, cxr=dx;
+        let shut=false;
+        for(const w of zoneP.get(zoneOf[s.room])){
+          const den=cxr*w.ey-dy*w.ex;if(Math.abs(den)<1e-12)continue;
+          const qx=w.ax-s.x,qy=w.ay-s.y, t=(qx*w.ey-qy*w.ex)/den, u=(qx*dy-qy*cxr)/den;
+          if(t<=1e-9||t>=1)continue;
+          if(w.z==null){if(u>1e-6&&u<1-1e-6){shut=true;break;}}
+          else if(u>=-1e-9&&u<=1+1e-9&&s.mh+(zc-s.mh)*t>w.z+1e-6){shut=true;break;}
+        }
+        if(shut)continue;
+      }
+      let h=s.h;
+      if(wpArr){const dh=s.mh-wpArr[idx];if(dh<=0)continue;h=Math.max(0.1,dh);}
+      const zc=s.mh-h;
+      if(OBS){let b=false;for(let q=0;q<OBS.length;q++)if(raySpans(OBS[q],s.x,s.y,s.mh,px,py,zc)){b=true;break;}if(b)continue;}
+      if(RSOL){let b=false;for(let q=0;q<RSOL.length;q++)if(rampSolidHit(RSOL[q],s.x,s.y,s.mh,px,py,zc)){b=true;break;}if(b)continue;}
+      const d2=r2+h*h, dd=Math.sqrt(d2), cos=h/dd;
+      let cosL=cos, phi=0;
+      if(s.aim){const a=s.aim, x1=a.ca*dx+a.sa*dy, y1=-a.sa*dx+a.ca*dy, z1=-h;
+        const x2=a.ct*x1+a.st*z1, z2=-a.st*x1+a.ct*z1;
+        cosL=Math.max(-1,Math.min(1,-z2/dd));phi=Math.atan2(y1,x2)*180/Math.PI;}
+      if(s.cutC!=null&&cosL<s.cutC)continue;
+      if(s.ies){const theta=Math.acos(Math.max(-1,Math.min(1,cosL)))*180/Math.PI;
+        if(!s.aim)phi=Math.atan2(dy,dx)*180/Math.PI-s.rotDeg;
+        if(s.cOff)phi+=s.cOff;
+        E+=IES.candelaAt(s.ies,theta,phi)*s.iesScale*cos/d2;}
+      else E+=cosL>0?(s.I0*Math.pow(cosL,s.m)*cos)/d2:0;
+    }
+    return E*room.mf;
+  };
 
   // ---------------- inter-reflected (bounced) component ----------------
   // Adds the indirect illuminance that a radiosity tool (AGi32/DIALux) computes.
@@ -3969,7 +4020,7 @@ function compute(){
   // work plane, so it needs the sources themselves, not the finished grid.
   // 'ambient' is the mean inter-reflected term the block above worked out, used
   // as a uniform fill so walls are not lit by the direct component alone.
-  result={grid,nx,ny,min:isFinite(min)?min:0,max,avg,pHigh,srcs,
+  result={grid,nx,ny,min:isFinite(min)?min:0,max,avg,pHigh,srcs,dirAt,
     mf:room.mf, ambient:ambientN?ambientSum/ambientN:0,
     uniformity:avg>0?min/avg:0,
     minPos:grid.length?idxToPos(minI):null,
@@ -9423,7 +9474,7 @@ function assessRegion(pts){
   }
   return assessRegion0(pts);
 }
-function assessRegion0(pts){
+function assessRegion0(pts,collect){   // collect: optional array, gets [x,y,lux] per assessed point (tests)
   const room=roomVals(),{grid,nx,ny}=result;
   const blank={avg:0,min:0,max:0,u0:0,cells:0,gx:0,gy:0,sx:0,sy:0};
   if(!grid.length)return blank;
@@ -9463,22 +9514,35 @@ function assessRegion0(pts){
   // quarter of the weight usable (a point boxed in by blocks/edges) falls back to
   // the nearest-cell rule below. The nearest-cell read alone put a point's value
   // up to half a cell away, which on a coarse grid made Emin optimistic.
+  // EXACT DIRECT (09/12/2026): the interpolated value is corrected by
+  // dirAt(point) - (same-weight interpolation of dirAt at the cell centres),
+  // i.e. the direct part is computed at the point itself, the smooth bounce
+  // stays interpolated. See dirAt in compute(). Without result.dirAt (an old
+  // result) the plain interpolation stands.
+  const DA=result.dirAt;
+  // per-cell dirAt, cached on the result: neighbouring points share their cells
+  const DC=DA?(result._dc||(result._dc=new Float32Array(grid.length).fill(NaN))):null;
+  const cc=(k)=>{let v=DC[k];if(v!==v){v=DA(((k%nx)+0.5)*L/nx,(Math.floor(k/nx)+0.5)*W/ny,k);DC[k]=v;}return v;};
   const sample=(ax,ay)=>{
-    {const fx=ax/L*nx-0.5,fy=ay/W*ny-0.5,i0=Math.floor(fx),j0=Math.floor(fy),tx=fx-i0,ty=fy-j0;let s=0,w=0;
+    {const fx=ax/L*nx-0.5,fy=ay/W*ny-0.5,i0=Math.floor(fx),j0=Math.floor(fy),tx=fx-i0,ty=fy-j0;let s=0,w=0,sd=0,bw=-1,bk=-1;
       for(let dj=0;dj<2;dj++)for(let di=0;di<2;di++){const i=i0+di,j=j0+dj;
         if(i<0||j<0||i>=nx||j>=ny||cellIn(i,j))continue;
         if(pts&&pts.length&&!pip({x:(i+0.5)*L/nx,y:(j+0.5)*W/ny},pts))continue;
-        const ww=(di?tx:1-tx)*(dj?ty:1-ty);s+=ww*grid[j*nx+i];w+=ww;}
-      if(w>0.25)return s/w;}
+        const ww=(di?tx:1-tx)*(dj?ty:1-ty),k=j*nx+i;s+=ww*grid[k];w+=ww;
+        if(DA){sd+=ww*cc(k);if(ww>bw){bw=ww;bk=k;}}}
+      if(w>0.25)return DA?Math.max(0,s/w+DA(ax,ay,bk)-sd/w):s/w;}
     const ix=Math.min(nx-1,Math.max(0,Math.floor(ax/L*nx)));
     const iy=Math.min(ny-1,Math.max(0,Math.floor(ay/W*ny)));
-    if(!cellIn(ix,iy))return grid[iy*nx+ix];
-    let best=-1,bd=Infinity;
-    for(let dj=-2;dj<=2;dj++)for(let di=-2;di<=2;di++){
-      const i=ix+di,j=iy+dj;if(i<0||j<0||i>=nx||j>=ny||cellIn(i,j))continue;
-      const d=((i+0.5)*L/nx-ax)**2+((j+0.5)*W/ny-ay)**2;if(d<bd){bd=d;best=j*nx+i;}
+    let best=iy*nx+ix;
+    if(cellIn(ix,iy)){
+      let bd=Infinity,b=-1;
+      for(let dj=-2;dj<=2;dj++)for(let di=-2;di<=2;di++){
+        const i=ix+di,j=iy+dj;if(i<0||j<0||i>=nx||j>=ny||cellIn(i,j))continue;
+        const d=((i+0.5)*L/nx-ax)**2+((j+0.5)*W/ny-ay)**2;if(d<bd){bd=d;b=j*nx+i;}
+      }
+      if(b>=0)best=b;
     }
-    return best>=0?grid[best]:grid[iy*nx+ix];
+    return DA?Math.max(0,grid[best]+DA(ax,ay,best)-cc(best)):grid[best];
   };
   let sum=0,min=Infinity,max=0,n=0;
   for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){
@@ -9490,7 +9554,7 @@ function assessRegion0(pts){
     // not merely its footprint.
     if(obstructions.length&&insideObst(ax,ay,assessWp))continue;
     if(ramps.length&&inRamp(ax,ay))continue;   // the ramp surface is assessed on its own (A18)
-    const v=sample(ax,ay);sum+=v;if(v<min)min=v;if(v>max)max=v;n++;
+    const v=sample(ax,ay);sum+=v;if(v<min)min=v;if(v>max)max=v;n++;if(collect)collect.push([ax,ay,v]);
   }
   if(!n){
     // A narrow space can be entirely inside the 0.5 m strip. Rather than report
@@ -9499,7 +9563,7 @@ function assessRegion0(pts){
       for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){
         const ax=x0+(i+0.5)*rw/gx, ay=y0+(j+0.5)*rh/gy;
         if(pts&&pts.length&&!pip({x:ax,y:ay},pts))continue;
-        const v=sample(ax,ay);sum+=v;if(v<min)min=v;if(v>max)max=v;n++;
+        const v=sample(ax,ay);sum+=v;if(v<min)min=v;if(v>max)max=v;n++;if(collect)collect.push([ax,ay,v]);
       }
       if(n){const avg2=sum/n;return {avg:avg2,min,max,u0:avg2>0?min/avg2:0,cells:n,gx,gy,sx:rw/gx,sy:rh/gy,inset:0,insetDropped:true};}
     }

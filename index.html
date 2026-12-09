@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="2c476b6 2026-12-09T11:19:12+10:00">
+<meta name="lux-build" content="c170291 2026-12-09T11:42:49+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -4227,6 +4227,12 @@ function drawScaleBar(room){
   ctx.textAlign="left";
 }
 
+// Dimension / measurement text: BLACK with a thin white halo (Gus 09/12/2026 -
+// yellow, cyan and pale labels were unreadable on a white PDF plan). The halo
+// keeps black legible over the heat map and dark fills too. Font and textAlign
+// are whatever the caller set.
+function dimText(t,x,y){ctx.save();ctx.setLineDash([]);ctx.lineJoin="round";ctx.lineWidth=3.5;ctx.strokeStyle="rgba(255,255,255,0.95)";
+  ctx.strokeText(t,x,y);ctx.fillStyle="#000";ctx.fillText(t,x,y);ctx.restore();}
 function drawDims(room){
   if(selected==null)return;
   const sel=lights.find(l=>l.id===selected);
@@ -4247,7 +4253,7 @@ function drawDims(room){
     ctx.beginPath();ctx.moveTo(x1,y);ctx.lineTo(x2,y);ctx.stroke();
     ctx.beginPath();ctx.moveTo(x1,y-4);ctx.lineTo(x1,y+4);ctx.moveTo(x2,y-4);ctx.lineTo(x2,y+4);ctx.stroke();
     ctx.textAlign="center";
-    ctx.fillText(rowD.toFixed(2)+" m",(x1+x2)/2,y-5);
+    dimText(rowD.toFixed(2)+" m",(x1+x2)/2,y-5);
   }
   if(colN){
     const x=px((sel.x+colN.x)/2)+14;
@@ -4256,14 +4262,14 @@ function drawDims(room){
     ctx.beginPath();ctx.moveTo(x-4,y1);ctx.lineTo(x+4,y1);ctx.moveTo(x-4,y2);ctx.lineTo(x+4,y2);ctx.stroke();
     ctx.save();
     ctx.translate(x+10,(y1+y2)/2);ctx.rotate(-Math.PI/2);
-    ctx.textAlign="center";ctx.fillText(colD.toFixed(2)+" m",0,0);
+    ctx.textAlign="center";dimText(colD.toFixed(2)+" m",0,0);
     ctx.restore();
   }
   ctx.setLineDash([]);
   ctx.fillStyle="rgba(255,143,107,0.75)";
   ctx.font="10px ui-monospace,monospace";
   ctx.textAlign="center";
-  ctx.fillText(sel.x.toFixed(2)+" m →",px(sel.x/2),py(sel.y)+18);
+  dimText(sel.x.toFixed(2)+" m →",px(sel.x/2),py(sel.y)+18);
   ctx.textAlign="left";
 }
 
@@ -4911,7 +4917,7 @@ function drawStrips(){
     if(nx){ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(px(last.x),py(last.y));ctx.lineTo(px(nx.x),py(nx.y));
       ctx.strokeStyle="#d62020";ctx.lineWidth=2;ctx.stroke();ctx.setLineDash([]);
       const d=Math.hypot(nx.x-last.x,nx.y-last.y);
-      ctx.font="11px ui-monospace,monospace";ctx.fillStyle="#d62020";ctx.fillText(d.toFixed(2)+" m",px(nx.x)+8,py(nx.y)-8);}
+      ctx.font="11px ui-monospace,monospace";dimText(d.toFixed(2)+" m",px(nx.x)+8,py(nx.y)-8);}
     for(const q of P){ctx.fillStyle="#d62020";ctx.fillRect(px(q.x)-3,py(q.y)-3,6,6);}
   }
   ctx.restore();
@@ -5808,7 +5814,7 @@ function draw(){
     ctx.fillStyle="#4da3ff";
     ctx.beginPath();ctx.arc(px(calA.x),py(calA.y),4,0,Math.PI*2);ctx.fill();
     ctx.font="bold 12px ui-monospace,monospace";ctx.textAlign="center";
-    ctx.fillText((lastShift?"⟂ ":"")+Math.hypot(hp.x-calA.x,hp.y-calA.y).toFixed(2)+" m (current scale)",(px(calA.x)+px(hp.x))/2,(py(calA.y)+py(hp.y))/2-10);
+    dimText((lastShift?"⟂ ":"")+Math.hypot(hp.x-calA.x,hp.y-calA.y).toFixed(2)+" m (current scale)",(px(calA.x)+px(hp.x))/2,(py(calA.y)+py(hp.y))/2-10);
     ctx.textAlign="left";
   }
 
@@ -5829,11 +5835,11 @@ function draw(){
     ctx.font="bold 12px ui-monospace,monospace";
     const tw=ctx.measureText(txt).width;
     const mx=(px(a.x)+px(b.x))/2,my=(py(a.y)+py(b.y))/2-12;
-    ctx.fillStyle=UI.chipBgSoft;
+    ctx.fillStyle="rgba(255,255,255,0.95)";
     ctx.fillRect(mx-tw/2-5,my-12,tw+10,17);
     ctx.strokeStyle=col;ctx.lineWidth=1;
     ctx.strokeRect(mx-tw/2-5,my-12,tw+10,17);
-    ctx.fillStyle=col;ctx.textAlign="center";
+    ctx.fillStyle="#000";ctx.textAlign="center";
     ctx.fillText(txt,mx,my);
     ctx.textAlign="left";
   }
@@ -6101,9 +6107,8 @@ function draw(){
     ctx.lineWidth=sel?2:1.2;
     ctx.strokeRect(x1,y1,w,h);
     if(!printPlan&&w>52&&h>16){
-      ctx.fillStyle=sel?"#ffb450":"#9aa6ba";
       ctx.font="10px ui-monospace,monospace";ctx.textAlign="center";
-      ctx.fillText(((+o.zb||0)>0?(+o.zb).toFixed(2)+"–":"")+o.h.toFixed(2)+" m  ρ"+o.rho.toFixed(2),x1+w/2,y1+h/2+3);
+      dimText(((+o.zb||0)>0?(+o.zb).toFixed(2)+"–":"")+o.h.toFixed(2)+" m  ρ"+o.rho.toFixed(2),x1+w/2,y1+h/2+3);
       ctx.textAlign="left";
     }
     ctx.restore();
@@ -6115,7 +6120,7 @@ function draw(){
     ctx.strokeRect(x1,y1,rw,rh);ctx.setLineDash([]);
     const pr=FURN_PRESETS.find(f=>f.key===furnType)||FURN_PRESETS[0];
     ctx.fillStyle="#ffb450";ctx.font="bold 12px ui-monospace,monospace";ctx.textAlign="center";
-    ctx.fillText(pr.label+"  "+Math.abs(hover.x-furnA.x).toFixed(2)+" × "+
+    dimText(pr.label+"  "+Math.abs(hover.x-furnA.x).toFixed(2)+" × "+
       Math.abs(hover.y-furnA.y).toFixed(2)+" m",x1+rw/2,y1-6);
     ctx.textAlign="left";
   }
@@ -6130,7 +6135,7 @@ function draw(){
     ctx.strokeRect(x1,y1,rw,rh);
     ctx.setLineDash([]);
     ctx.fillStyle=col;ctx.font="bold 12px ui-monospace,monospace";ctx.textAlign="center";
-    ctx.fillText(`${mode==="plotarea"?"PLOT AREA ":""}${Math.abs(hover.x-roomA.x).toFixed(2)} × ${Math.abs(hover.y-roomA.y).toFixed(2)} m`,x1+rw/2,y1-6);
+    dimText(`${mode==="plotarea"?"PLOT AREA ":""}${Math.abs(hover.x-roomA.x).toFixed(2)} × ${Math.abs(hover.y-roomA.y).toFixed(2)} m`,x1+rw/2,y1-6);
     ctx.textAlign="left";
   }
 
@@ -9073,7 +9078,7 @@ function drawRamps(){
     ctx.strokeStyle="#27b8a8";ctx.lineWidth=2;ctx.setLineDash([6,4]);
     ctx.beginPath();ctx.moveTo(px(rampA.x),py(rampA.y));ctx.lineTo(px(q.x),py(q.y));ctx.stroke();ctx.setLineDash([]);
     ctx.fillStyle="#27b8a8";ctx.font="bold 12px ui-monospace,monospace";ctx.textAlign="center";
-    ctx.fillText("⟋ "+Math.hypot(q.x-rampA.x,q.y-rampA.y).toFixed(2)+" m (bottom → top)",(px(rampA.x)+px(q.x))/2,(py(rampA.y)+py(q.y))/2-10);
+    dimText("⟋ "+Math.hypot(q.x-rampA.x,q.y-rampA.y).toFixed(2)+" m (bottom → top)",(px(rampA.x)+px(q.x))/2,(py(rampA.y)+py(q.y))/2-10);
   }
   ctx.textAlign="left";ctx.restore();
 }
@@ -9136,7 +9141,7 @@ function drawVplanes(){
     ctx.strokeStyle="#27b8a8";ctx.lineWidth=4;ctx.setLineDash([8,5]);
     ctx.beginPath();ctx.moveTo(px(vpA.x),py(vpA.y));ctx.lineTo(px(q.x),py(q.y));ctx.stroke();ctx.setLineDash([]);
     ctx.fillStyle="#27b8a8";ctx.font="bold 12px ui-monospace,monospace";ctx.textAlign="center";
-    ctx.fillText("▥ "+Math.hypot(q.x-vpA.x,q.y-vpA.y).toFixed(2)+" m",(px(vpA.x)+px(q.x))/2,(py(vpA.y)+py(q.y))/2-10);
+    dimText("▥ "+Math.hypot(q.x-vpA.x,q.y-vpA.y).toFixed(2)+" m",(px(vpA.x)+px(q.x))/2,(py(vpA.y)+py(q.y))/2-10);
   }
   ctx.textAlign="left";ctx.restore();
 }

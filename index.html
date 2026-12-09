@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="091be19 2026-12-09T08:07:39+10:00">
+<meta name="lux-build" content="2c476b6 2026-12-09T11:19:12+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -3044,6 +3044,9 @@ function compute(){
     x0:Math.min(o.x0,o.x1),x1:Math.max(o.x0,o.x1),
     y0:Math.min(o.y0,o.y1),y1:Math.max(o.y0,o.y1),
     h:Math.max(0.01,+o.h||0.72), rho:Math.max(0,Math.min(0.95,+o.rho||0.3)),
+    // zb = UNDERSIDE above the floor (overhead ducting, 09/12/2026). 0 = stands
+    // on the floor, which every block drawn before it does: identical engine.
+    zb:Math.max(0,Math.min((+o.h||0.72)-0.01,+o.zb||0)),
   })):null;
   // A FITTING ON A COLUMN (or any block taller than its mount): a wall light
   // fixed to a column face sat exactly on the block's surface, so the shadow
@@ -3054,7 +3057,7 @@ function compute(){
   if(OBS)for(const s of srcs){
     if(s.strip)continue;
     for(const o of OBS){
-      if(!(s.mh<o.h)||s.x<o.x0-0.03||s.x>o.x1+0.03||s.y<o.y0-0.03||s.y>o.y1+0.03)continue;
+      if(!(s.mh<o.h)||s.mh<=o.zb||s.x<o.x0-0.03||s.x>o.x1+0.03||s.y<o.y0-0.03||s.y>o.y1+0.03)continue;
       const d=[[s.x-o.x0,-1,0],[o.x1-s.x,1,0],[s.y-o.y0,0,-1],[o.y1-s.y,0,1]].sort((a,b)=>a[0]-b[0])[0];
       if(d[1]<0)s.x=o.x0-0.06;else if(d[1]>0)s.x=o.x1+0.06;else if(d[2]<0)s.y=o.y0-0.06;else s.y=o.y1+0.06;
       break;
@@ -3072,7 +3075,7 @@ function compute(){
         const idx=rowBase+ix, cx=((ix+0.5)/nx)*L;
         const z=wpArr?wpArr[idx]:room.workPlane;
         for(const o of OBS){
-          if(cx>=o.x0&&cx<=o.x1&&cy>=o.y0&&cy<=o.y1&&z<o.h-1e-6){obstMask[idx]=1;break;}
+          if(cx>=o.x0&&cx<=o.x1&&cy>=o.y0&&cy<=o.y1&&z<o.h-1e-6&&z>=o.zb){obstMask[idx]=1;break;}
         }
       }
     }
@@ -3382,7 +3385,7 @@ function compute(){
           // assigned to the region containing its centre, so a block is counted
           // once and in the room it actually stands in
           if(reg.pts&&reg.pts.length&&!pip({x:cx,y:cy},reg.pts))continue;
-          const at=ow*od, as=2*(ow+od)*o.h;
+          const at=ow*od, as=2*(ow+od)*(o.h-o.zb);
           Atop+=at; rhoTop+=at*o.rho;
           Aside+=as; rhoSide+=as*o.rho;
         }
@@ -4751,11 +4754,12 @@ function patchRad(D,rc,rw,rP,pts,openIv,gAll,cellIdx,nx,ny,L,W,cellA,areaR,obs){
   // and absorb what they do not reflect. Direct light on them is not cast
   // (it is simply missing from the plane), so they start dark.
   if(obs)for(const o of obs){const cx=(o.x0+o.x1)/2,cy=(o.y0+o.y1)/2;if(!pip({x:cx,y:cy},pts))continue;
-    const w=o.x1-o.x0,dd=o.y1-o.y0,hh=o.h-D.wp;
-    if(hh>0.02){const zc=D.wp+hh/2;
+    const w=o.x1-o.x0,dd=o.y1-o.y0,zl=Math.max(D.wp,o.zb||0),hh=o.h-zl;
+    if(hh>0.02){const zc=zl+hh/2;
       P.push([cx,o.y0,zc,0,-1,0,w*hh,o.rho,0,1,0,0,w,0,0,1,hh]);P.push([cx,o.y1,zc,0,1,0,w*hh,o.rho,0,1,0,0,w,0,0,1,hh]);
       P.push([o.x0,cy,zc,-1,0,0,dd*hh,o.rho,0,0,1,0,dd,0,0,1,hh]);P.push([o.x1,cy,zc,1,0,0,dd*hh,o.rho,0,0,1,0,dd,0,0,1,hh]);}
-    if(o.h>D.wp+0.02)P.push([cx,cy,o.h,0,0,1,w*dd,o.rho,0,1,0,0,w,0,1,0,dd]);}
+    if(o.h>D.wp+0.02)P.push([cx,cy,o.h,0,0,1,w*dd,o.rho,0,1,0,0,w,0,1,0,dd]);
+    if((o.zb||0)>D.wp+0.02)P.push([cx,cy,o.zb,0,0,-1,w*dd,o.rho,0,1,0,0,w,0,1,0,dd]);}
   const N=P.length;if(!N)return null;
   // exchange: f[j*N+i] = share of j's exitant flux that lands on i
   const f=new Float32Array(N*N);
@@ -6099,7 +6103,7 @@ function draw(){
     if(!printPlan&&w>52&&h>16){
       ctx.fillStyle=sel?"#ffb450":"#9aa6ba";
       ctx.font="10px ui-monospace,monospace";ctx.textAlign="center";
-      ctx.fillText(o.h.toFixed(2)+" m  ρ"+o.rho.toFixed(2),x1+w/2,y1+h/2+3);
+      ctx.fillText(((+o.zb||0)>0?(+o.zb).toFixed(2)+"–":"")+o.h.toFixed(2)+" m  ρ"+o.rho.toFixed(2),x1+w/2,y1+h/2+3);
       ctx.textAlign="left";
     }
     ctx.restore();
@@ -7238,7 +7242,7 @@ function renderFurniture(){
   const sel=document.createElement("select");sel.className="num";sel.style.width="150px";
   for(const f of FURN_PRESETS){
     const op=document.createElement("option");op.value=f.key;
-    op.textContent=f.label+(f.h!=null?"  "+f.h.toFixed(2)+" m":"");
+    op.textContent=f.label+(f.h!=null?"  "+(f.zb!=null?f.zb.toFixed(2)+"–":"")+f.h.toFixed(2)+" m":"");
     if(f.key===furnType)op.selected=true;
     sel.appendChild(op);
   }
@@ -7278,6 +7282,9 @@ function renderFurniture(){
       r.appendChild(sp);r.appendChild(inp);card.appendChild(r);
     };
     if(o.kind==="column"){const r=document.createElement("div");r.className="note";r.textContent="Height: full room height ("+(+o.h).toFixed(2)+" m, follows the ceiling)";card.appendChild(r);}
+    else if(o.kind==="duct"||(+o.zb||0)>0){
+      mk("Underside (m)",+o.zb||0,0,15,0.05,v=>{o.zb=Math.max(0,Math.min(14.9,v||0));if(o.h<=o.zb+0.05)o.h=+(o.zb+0.3).toFixed(2);});
+      mk("Top (m)",o.h,0.05,15,0.01,v=>{o.h=Math.max((+o.zb||0)+0.05,Math.min(15,v||0.72));});}
     else mk("Height (m)",o.h,0.05,15,0.01,v=>{o.h=Math.max(0.05,Math.min(15,v||0.72));});
     mk("Reflectance ρ",o.rho,0,0.95,0.05,v=>{o.rho=Math.max(0,Math.min(0.95,v||0));});
     if(o.kind==="switchboard"){
@@ -7693,6 +7700,7 @@ cv.addEventListener("pointerdown",e=>{
     const o={id:nextObstId++,name:pr.label,kind:pr.key,
       x0:+X0.toFixed(2),y0:+Y0.toFixed(2),x1:+X1.toFixed(2),y1:+Y1.toFixed(2),
       h:pr.h!=null?pr.h:+roomCeilOf(roomContaining({x:(X0+X1)/2,y:(Y0+Y1)/2}),roomVals().ceilH).toFixed(2),rho:pr.rho};
+    if(pr.zb!=null)o.zb=pr.zb;
     obstructions.push(o);selectedObst=o.id;
     if(o.kind==="switchboard")sbAttach(o);
     commitUndo(before);
@@ -9149,6 +9157,15 @@ const FURN_PRESETS=[
   // electrical switchboard / DB: typical floor-standing LV board 2.1 m, light
   // grey powder coat. Gets a vertical calc plane on its front face (A17).
   {key:"switchboard",label:"Switchboard / DB", h:2.10, rho:0.55},
+  // 09/12/2026 (Gus). Reflectances are the material's, not a colour guess:
+  // waste compactor / bin unit - painted steel, usually a mid-dark industrial
+  // colour (green, blue, grey), ~0.25; ductwork - galvanised sheet steel,
+  // dulled in service, ~0.50; a general item - a neutral mid surface, 0.35.
+  // Ducting hangs: zb is its underside above the floor (default 2.7 m, 0.5 m
+  // deep). It shadows and reflects only between zb and h; light passes under it.
+  {key:"compactor",label:"Compactor / bin unit",h:2.20, rho:0.25},
+  {key:"duct",    label:"Ducting (overhead)", h:3.20, zb:2.70, rho:0.50},
+  {key:"general", label:"General item",       h:1.00, rho:0.35},
 ];
 const ROOM_COLORS=["#5ee88a","#4da3ff","#ff8f6b","#e39dff","#ffd24d","#7dd4ff","#ff6b9d","#9dff8f"];
 let nextRoomId=1;
@@ -9163,7 +9180,7 @@ let furnType="desk";         // which preset the next block gets
 // above the desk height) is a perfectly ordinary task position and is kept.
 function insideObst(x,y,z){
   for(const o of obstructions){
-    if(x>=o.x0&&x<=o.x1&&y>=o.y0&&y<=o.y1&&z<o.h-1e-6)return true;
+    if(x>=o.x0&&x<=o.x1&&y>=o.y0&&y<=o.y1&&z<o.h-1e-6&&z>=(+o.zb||0))return true;
   }
   return false;
 }
@@ -9194,7 +9211,7 @@ function rampSolidHit(R,ax,ay,az,bx,by,bz){
 function raySpans(o,ax,ay,az,bx,by,bz){
   let t0=0,t1=1;
   const ax3=[ax,ay,az],bx3=[bx,by,bz];
-  const lo=[o.x0,o.y0,0],hi=[o.x1,o.y1,o.h];
+  const lo=[o.x0,o.y0,+o.zb||0],hi=[o.x1,o.y1,o.h];
   for(let k=0;k<3;k++){
     const a=ax3[k], d=bx3[k]-a;
     if(Math.abs(d)<1e-9){ if(a<lo[k]||a>hi[k])return false; continue; }
@@ -9505,7 +9522,7 @@ function inRoomMinMax(){
       // inside a column / block (not a measurable point), or within a cell of
       // its face where the plot cell straddles it: not the room's minimum
       if(obstructions.length){const cw=rv.length/nx,chh=rv.width/ny;
-        if(obstructions.some(o=>x>=o.x0-cw&&x<=o.x1+cw&&y>=o.y0-chh&&y<=o.y1+chh&&(o.kind==="column"||rv.workPlane<o.h)))continue;}
+        if(obstructions.some(o=>x>=o.x0-cw&&x<=o.x1+cw&&y>=o.y0-chh&&y<=o.y1+chh&&(o.kind==="column"||(rv.workPlane<o.h&&rv.workPlane>=(+o.zb||0)))))continue;}
       const i=iy*nx+ix, v=grid[i];
       if(v<mn){mn=v;mi=i;} if(v>mx){mx=v;ma=i;}
     }
@@ -10136,7 +10153,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
       for(const c of [c0,c1,c2,c3])if(pip(c,pts))nIn++;
       if(!inC&&nIn===0)continue;                       // wholly outside
       // wholly under a block that stands above the plane: hidden, not drawn
-      if(obstructions.length&&obstructions.some(o=>c0.x>=Math.min(o.x0,o.x1)&&c2.x<=Math.max(o.x0,o.x1)&&c0.y>=Math.min(o.y0,o.y1)&&c2.y<=Math.max(o.y0,o.y1)&&(+o.h||0)>room.workPlane))continue;
+      if(obstructions.length&&obstructions.some(o=>c0.x>=Math.min(o.x0,o.x1)&&c2.x<=Math.max(o.x0,o.x1)&&c0.y>=Math.min(o.y0,o.y1)&&c2.y<=Math.max(o.y0,o.y1)&&(+o.h||0)>room.workPlane&&(+o.zb||0)<=room.workPlane))continue;
       faces.push({
         d:cx+cy, wall:0, floor:LV?0:1,
         q:[P(c0.x,c0.y,0),P(c1.x,c1.y,0),P(c2.x,c2.y,0),P(c3.x,c3.y,0)],
@@ -10171,16 +10188,17 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   // Heights are from the plane the view stands on; the part above it is drawn.
   for(const o of obstructions){
     const zt=Math.min(wallH,(+o.h||0.72)-room.workPlane);if(!(zt>0.01))continue;
+    const z0=Math.max(0,Math.min(zt-0.01,(+o.zb||0)-room.workPlane));   // raised block (ducting): drawn from its underside
     const ox0=Math.min(o.x0,o.x1),ox1=Math.max(o.x0,o.x1),oy0=Math.min(o.y0,o.y1),oy1=Math.max(o.y0,o.y1);
     const side="#b9b5ae",top="#d8d4cc",edge="#5a5650";
     const box=(q,d,fill)=>faces.push({d,wall:0,q,fill,edge});
     if(!FL){
-    box([P(ox0,oy1,0),P(ox1,oy1,0),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox0/2+ox1/2+oy1+0.001,side);   // +y face
-    box([P(ox1,oy0,0),P(ox1,oy1,0),P(ox1,oy1,zt),P(ox1,oy0,zt)],ox1+oy0/2+oy1/2+0.001,side);   // +x face
+    box([P(ox0,oy1,z0),P(ox1,oy1,z0),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox0/2+ox1/2+oy1+0.001,side);   // +y face
+    box([P(ox1,oy0,z0),P(ox1,oy1,z0),P(ox1,oy1,zt),P(ox1,oy0,zt)],ox1+oy0/2+oy1/2+0.001,side);   // +x face
     box([P(ox0,oy0,zt),P(ox1,oy0,zt),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox1+oy1+0.002,top);          // top
     }else{   // seen from the other side: the -y and -x faces, top nearest
-    box([P(ox0,oy0,0),P(ox1,oy0,0),P(ox1,oy0,zt),P(ox0,oy0,zt)],ox0/2+ox1/2+oy0-0.001,side);
-    box([P(ox0,oy0,0),P(ox0,oy1,0),P(ox0,oy1,zt),P(ox0,oy0,zt)],ox0+oy0/2+oy1/2-0.001,side);
+    box([P(ox0,oy0,z0),P(ox1,oy0,z0),P(ox1,oy0,zt),P(ox0,oy0,zt)],ox0/2+ox1/2+oy0-0.001,side);
+    box([P(ox0,oy0,z0),P(ox0,oy1,z0),P(ox0,oy1,zt),P(ox0,oy0,zt)],ox0+oy0/2+oy1/2-0.001,side);
     box([P(ox0,oy0,zt),P(ox1,oy0,zt),P(ox1,oy1,zt),P(ox0,oy1,zt)],ox0+oy0-0.002,top);
     }
   }

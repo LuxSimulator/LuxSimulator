@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="7c4bbc7 2026-12-15T13:41:45+10:00">
+<meta name="lux-build" content="f8ce053 2026-12-15T14:34:53+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -667,6 +667,9 @@
   .rv-flash{animation:rvFlash 1.3s ease-out}
   .body>aside input[type=number],.body>aside input[type=text],.body>aside select{border-radius:6px}
   .note{line-height:1.4}
+  .glassrow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;width:100%;margin:2px 0 6px 14px;font-size:10.5px}
+  .glassrow select{max-width:100%;font-size:10.5px;padding:2px 4px;background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:5px}
+  .glassrow input[type=number]{background:var(--bg);color:var(--text);border:1px solid var(--line2);border-radius:5px;padding:1px 4px;font-size:10.5px}
 </style>
 </head>
 <body>
@@ -961,6 +964,7 @@
       <button class="btn sm" id="measureBtn" title="Measure">📐 Measure</button>
       <button class="btn sm" id="defRoomBtn" title="Rooms — draw and edit rooms">🏠 Rooms</button>
       <button class="btn sm" id="cutWallBtn" title="Cut wall — draw a line along a wall (or across a room to split it) and press Enter">✂ Cut wall</button>
+      <button class="btn sm" id="glassDoorBtn" title="Glass door / glazing — draw a line along a wall where the glass is and press Enter. Closed glass by default: set the type, head height and open/closed in the room card.">▯ Glass door</button>
       <button class="btn sm" id="furnBtn" title="Furniture — desks, screens, racking, columns: they block light and bounce it">🪑 Furniture</button>
       <button class="btn sm" id="rampBtn" title="Ramp / travelator — a sloping walkway between two floor levels: click the bottom end, then the top end; lux is calculated on the sloping surface">⟋ Ramp</button>
       <button class="btn sm" id="vplaneBtn" title="Vertical plane — illuminance ON a switchboard / control-panel face (AS/NZS 1680.2.1 item 9.2): click two points along the face">▥ Vertical plane</button>
@@ -2613,7 +2617,12 @@ function roomOpenIv(r,base){
     let z=Infinity;
     if(c.bulk){z=ceil(r);
       for(const q of rooms)if(q!==r&&!q.open&&q.cuts&&q.cuts.some(k=>k.cid===c.cid))z=Math.min(z,ceil(q));}
-    cutIvOf(r,c).forEach((a,i)=>{for(const v of a)out[i].push([v[0],v[1],z]);});
+    const g=glassOf(c);
+    if(g){   // closed glass: the wall above the door head stays (absolute height)
+      z=Math.min(z,(+r.level||0)+g.head);
+      g.cid=c.cid;   // one door, listed once per room it opens: counted once per ray
+      g.joined=rooms.some(q=>q!==r&&!q.open&&q.cuts&&q.cuts.some(k=>k.cid===c.cid));}
+    cutIvOf(r,c).forEach((a,i)=>{for(const v of a)out[i].push(g?[v[0],v[1],z,g]:[v[0],v[1],z]);});
   }
   if(typeof ramps!=="undefined"&&ramps.length)rampEdgeIv(r).forEach((a,i)=>{for(const v of a)out[i].push([v[0],v[1],Infinity]);});
   // A traced outline jogs a few cm at the corners of an opening (Aura Hall/
@@ -3029,9 +3038,9 @@ function compute(){
       const oiv=roomOpenIv(r,room.ceilH), P=r.pts, n=P.length;
       if(!zoneP.has(zoneOf[i]))zoneP.set(zoneOf[i],[]);const out=zoneP.get(zoneOf[i]);
       for(let e=0;e<n;e++){const a=P[e],b=P[(e+1)%n],Le=Math.hypot(b.x-a.x,b.y-a.y);if(Le<1e-9)continue;
-        const ux=(b.x-a.x)/Le,uy=(b.y-a.y)/Le, at=(t0,t1,z)=>out.push({ax:a.x+ux*t0,ay:a.y+uy*t0,ex:ux*(t1-t0),ey:uy*(t1-t0),z});
+        const ux=(b.x-a.x)/Le,uy=(b.y-a.y)/Le, at=(t0,t1,z,g)=>out.push({ax:a.x+ux*t0,ay:a.y+uy*t0,ex:ux*(t1-t0),ey:uy*(t1-t0),z,g:g||null});
         const iv=oiv[e].slice().sort((p,q)=>p[0]-q[0]);let t=0;
-        for(const v of iv){if(v[1]<=t+1e-6)continue;if(v[0]>t+1e-6)at(t,v[0],null);at(Math.max(t,v[0]),v[1],v[2]);t=v[1];}
+        for(const v of iv){if(v[1]<=t+1e-6)continue;if(v[0]>t+1e-6)at(t,v[0],null);at(Math.max(t,v[0]),v[1],v[2],v[3]);t=v[1];}
         if(Le>t+1e-6)at(t,Le,null);}
     }
   }
@@ -3174,17 +3183,20 @@ function compute(){
         const r2=dx*dx+dy2;
         if(r2>R2)continue;
         const idx=rowBase+ix;
+        let gT=1;   // glass transmission on the way (1 = none)
         if(walls&&s.room!==cellRoomArr[idx]){
           if(!zoneOf||s.room<0||cellRoomArr[idx]<0||zoneOf[s.room]!==zoneOf[cellRoomArr[idx]])continue;
           // joined rooms: through an opening, under its soffit (see zoneP)
           const zc=wpArr?wpArr[idx]:room.workPlane, cxr=dx;
-          let shut=false;
+          let shut=false,gC=-1;
           for(const w of zoneP.get(zoneOf[s.room])){
             const den=cxr*w.ey-dy*w.ex;if(Math.abs(den)<1e-12)continue;
             const qx=w.ax-s.x,qy=w.ay-s.y, t=(qx*w.ey-qy*w.ex)/den, u=(qx*dy-qy*cxr)/den;
             if(t<=1e-9||t>=1)continue;
             if(w.z==null){if(u>1e-6&&u<1-1e-6){shut=true;break;}}
-            else if(u>=-1e-9&&u<=1+1e-9&&s.mh+(zc-s.mh)*t>w.z+1e-6){shut=true;break;}
+            else if(u>=-1e-9&&u<=1+1e-9){if(s.mh+(zc-s.mh)*t>w.z+1e-6){shut=true;break;}
+              // GLASS: through the pane below the head, at its real incidence angle
+              if(w.g&&w.g.cid!==gC){gC=w.g.cid;const el=Math.hypot(w.ex,w.ey),dz=zc-s.mh;gT*=glassT(w.g,Math.abs(cxr*w.ey-dy*w.ex)/el/Math.sqrt(cxr*cxr+dy*dy+dz*dz));}}
           }
           if(shut)continue;
         }
@@ -3247,11 +3259,11 @@ function compute(){
           // C135-225), while our symbol puts C0 along the arm — uncorrected, the
           // light went back over the pole. 0 for every other fitting.
           if(s.cOff)phi+=s.cOff;
-          grid[idx]+=IES.candelaAt(s.ies,theta,phi)*s.iesScale*cos/d2;
+          grid[idx]+=gT*IES.candelaAt(s.ies,theta,phi)*s.iesScale*cos/d2;
         }else{
           // cos^m about the BEAM axis, times the surface cosine. Light behind a
           // tilted beam is not negative light: clamp rather than wrap.
-          grid[idx]+=cosL>0?(s.I0*Math.pow(cosL,s.m)*cos)/d2:0;
+          grid[idx]+=cosL>0?gT*(s.I0*Math.pow(cosL,s.m)*cos)/d2:0;
         }
       }
     }
@@ -3279,16 +3291,18 @@ function compute(){
       if(!wpArr&&s.mh-room.workPlane<=0)continue;
       const dx=px-s.x, dy=py-s.y, r2=dx*dx+dy*dy;
       if(r2>s.rCut*s.rCut)continue;
+      let gT=1;
       if(walls&&s.room!==cellRoomArr[idx]){
         if(!zoneOf||s.room<0||cellRoomArr[idx]<0||zoneOf[s.room]!==zoneOf[cellRoomArr[idx]])continue;
         const zc=wpArr?wpArr[idx]:room.workPlane, cxr=dx;
-        let shut=false;
+        let shut=false,gC=-1;
         for(const w of zoneP.get(zoneOf[s.room])){
           const den=cxr*w.ey-dy*w.ex;if(Math.abs(den)<1e-12)continue;
           const qx=w.ax-s.x,qy=w.ay-s.y, t=(qx*w.ey-qy*w.ex)/den, u=(qx*dy-qy*cxr)/den;
           if(t<=1e-9||t>=1)continue;
           if(w.z==null){if(u>1e-6&&u<1-1e-6){shut=true;break;}}
-          else if(u>=-1e-9&&u<=1+1e-9&&s.mh+(zc-s.mh)*t>w.z+1e-6){shut=true;break;}
+          else if(u>=-1e-9&&u<=1+1e-9){if(s.mh+(zc-s.mh)*t>w.z+1e-6){shut=true;break;}
+            if(w.g&&w.g.cid!==gC){gC=w.g.cid;const el=Math.hypot(w.ex,w.ey),dz=zc-s.mh;gT*=glassT(w.g,Math.abs(cxr*w.ey-dy*w.ex)/el/Math.sqrt(cxr*cxr+dy*dy+dz*dz));}}
         }
         if(shut)continue;
       }
@@ -3306,8 +3320,8 @@ function compute(){
       if(s.ies){const theta=Math.acos(Math.max(-1,Math.min(1,cosL)))*180/Math.PI;
         if(!s.aim)phi=Math.atan2(dy,dx)*180/Math.PI-s.rotDeg;
         if(s.cOff)phi+=s.cOff;
-        E+=IES.candelaAt(s.ies,theta,phi)*s.iesScale*cos/d2;}
-      else E+=cosL>0?(s.I0*Math.pow(cosL,s.m)*cos)/d2:0;
+        E+=gT*IES.candelaAt(s.ies,theta,phi)*s.iesScale*cos/d2;}
+      else E+=cosL>0?gT*(s.I0*Math.pow(cosL,s.m)*cos)/d2:0;
     }
     return E*room.mf;
   };
@@ -4070,7 +4084,11 @@ function compute(){
   // work plane, so it needs the sources themselves, not the finished grid.
   // 'ambient' is the mean inter-reflected term the block above worked out, used
   // as a uniform fill so walls are not lit by the direct component alone.
-  result={grid,nx,ny,min:isFinite(min)?min:0,max,avg,pHigh,srcs,dirAt,
+  // SPEED (15/12/2026): the quick pass during edits / drags interpolates the
+  // assessed points; the exact-direct correction comes with the fine pass 450 ms
+  // later (the figures settle there, as the grid already did). compute() called
+  // directly (golden, report, exports via ensureFine) always carries dirAt.
+  result={grid,nx,ny,min:isFinite(min)?min:0,max,avg,pHigh,srcs,dirAt:(deferred||fastPreview)?null:dirAt,
     mf:room.mf, ambient:ambientN?ambientSum/ambientN:0,
     uniformity:avg>0?min/avg:0,
     minPos:grid.length?idxToPos(minI):null,
@@ -4716,7 +4734,7 @@ function stripBuckets(s,R,room){
   // Above the opening's soffit the ray meets the bulkhead: that is wall.
   const thru=(hx,hy,zh)=>{if(!R.openIv||RAY_EDGE<0)return false;const l=R.openIv[RAY_EDGE];if(!l||!l.length)return false;
     const E=D.edges[RAY_EDGE];if(!E)return false;const v=ivAt(l,(hx-E.a.x)*E.ux+(hy-E.a.y)*E.uy);
-    return !!v&&!(zh>v[2]+1e-6);};
+    return !!v&&!v[3]&&!(zh>v[2]+1e-6);};   // closed glass (v[3]): the ray lands on it
   let c=0,w=0,fb=0;
   // s.dmin (fittings only): distance to the nearest wall. A ray that reaches
   // the plane, or the ceiling, inside that radius cannot have met a wall, so
@@ -4850,7 +4868,14 @@ function patchRad(D,rc,rw,rP,pts,openIv,gAll,cellIdx,nx,ny,L,W,cellA,areaR,obs){
   D.edges.forEach((E,e)=>{if(!(E.L>1e-6))return;
     const ol=openIv&&openIv[e]&&openIv[e].length?openIv[e]:null;
     for(let si=0;si<E.ns;si++)for(let bi=0;bi<D.nb;bi++){
-      const t=(si+0.5)*E.sl, z=D.wp+(bi+0.5)*D.bh, v=ol?ivAt(ol,t):null, open=!!v&&!(z>v[2]);
+      const t=(si+0.5)*E.sl, z=D.wp+(bi+0.5)*D.bh, v=ol?ivAt(ol,t):null, below=!!v&&!(z>v[2]), gl=below&&v[3], open=below&&!gl;
+      // closed GLASS: little reflection - its own rho, plus what goes through and
+      // returns from the room beyond (tau^2 x that room's walls); with nothing
+      // beyond (outside), the transmitted light is lost
+      // First pass: only the pane's own reflection comes straight back (the
+      // transmitted part goes on into the next room, as through an opening);
+      // inter-reflected light meets rho_eff. B = rho_eff*(E'+inc), E' = E*rho_g/rho_eff.
+      if(gl){const re=gl.rho+(gl.joined?gl.tau*gl.tau*rw:0);P.push([E.a.x+E.ux*t,E.a.y+E.uy*t,z,E.nx,E.ny,0,E.sl*D.bh,re,E.flux[si*D.nb+bi]*gl.rho/Math.max(1e-6,re),E.ux,E.uy,0,E.sl,0,0,1,D.bh]);continue;}
       // an OPENING to a joined room: the room beyond returns about what it is
       // sent, so it stands in as a surface at wall reflectance (its direct flux
       // already went through - none is deposited on it)
@@ -5288,6 +5313,7 @@ function cutAcross(r,a,b,ext){
     if(B.t-A.t>0.1&&pip({x:(A.x+B.x)/2,y:(A.y+B.y)/2},r.pts))return[A,B];}
   return null;
 }
+var _cutGlass=false;
 function applyWallCut(){
   const P=cutPts.slice();cutPts=[];
   if(P.length<2)return "Click at least two points along the wall, then press Enter.";
@@ -5297,12 +5323,13 @@ function applyWallCut(){
   for(let k=0;k+1<P.length;k++){
     const a=P[k],b=P[k+1];if(Math.hypot(b.x-a.x,b.y-a.y)<0.05)continue;
     const c={cid,a:{x:a.x,y:a.y},b:{x:b.x,y:b.y},tol:+tol.toFixed(2)};
+    if(_cutGlass)c.glass={t:"clear",kind:"slide2",head:2.4,open:false};   // drawn with ▯ Glass door
     const hit=rooms.filter(r=>!r.open&&cutIvOf(r,c).some(l=>l.length));
     if(hit.length){
       for(const r of hit)(r.cuts=r.cuts||[]).push(JSON.parse(JSON.stringify(c)));
       cid++;
       const len=Math.max(...hit.map(r=>cutIvOf(r,c).reduce((s,l)=>s+ivLen(l),0)));
-      msg.push(len.toFixed(2)+" m of wall removed — "+(hit.length>1?hit.map(r=>r.name).join(" ↔ "):hit[0].name+" (nothing on the other side: light leaving there is lost)"));
+      msg.push(len.toFixed(2)+(c.glass?" m of glass door — ":" m of wall removed — ")+(hit.length>1?hit.map(r=>r.name).join(" ↔ "):hit[0].name+" (nothing on the other side: light leaving there is lost)"));
       continue;
     }
     let done=false;
@@ -5316,6 +5343,36 @@ function applyWallCut(){
   }
   return msg.join(" · ");
 }
+// ---- GLASS DOORS / GLAZED PANELS (Gus 15/12/2026) ---------------------------
+// A wall cut can be glazed: c.glass={t:type,kind,head,open}. CLOSED (default),
+// light passes through it reduced by the glass, the wall above the head height
+// still stands (like a bulkhead), and in the reflected-light model the glass is
+// a surface that reflects little: rho_g, plus tau^2 x the room beyond's walls
+// when there is a room beyond (light that goes through and comes back).
+// OPEN = exactly a plain opening, as before.
+// tau = normal-incidence visible transmittance of the glazing, already net of
+// the frame (sliding doors: stiles / rails / interlock ~10%; fixed panel ~5%).
+const GLASS_TYPES={
+  clear:   {label:"Clear float / toughened, single (6-12 mm)", tau:0.88, rho:0.08, panes:1},
+  lam:     {label:"Clear laminated, single (6.38-10.38 mm)",   tau:0.86, rho:0.08, panes:1},
+  lowe:    {label:"Low-E / performance, single",               tau:0.72, rho:0.11, panes:1},
+  igu:     {label:"Double glazed (IGU), clear",                tau:0.78, rho:0.14, panes:2},
+  tint:    {label:"Tinted grey / bronze, single",              tau:0.45, rho:0.06, panes:1}};
+const GLASS_KINDS={slide2:{label:"Glass sliding door, double",frame:0.10},slide1:{label:"Glass sliding door, single",frame:0.10},
+  fixed:{label:"Fixed glass panel / shopfront",frame:0.05}};
+// Angular transmittance relative to normal incidence: Fresnel for a pane of
+// n = 1.52 (both faces, unpolarised, interreflections in the pane included:
+// T = (1-R)/(1+R) per polarisation), raised to the number of panes. 1 at 0 deg,
+// 0.96 at 50, 0.83 at 70, 0 at grazing - the standard glazing curve.
+function fresnelPaneT(ci){
+  const n=1.52, c=Math.max(1e-4,Math.min(1,ci)), st=Math.sqrt(1-c*c)/n, ct=Math.sqrt(Math.max(0,1-st*st));
+  const rs=((c-n*ct)/(c+n*ct))**2, rp=((ct-n*c)/(ct+n*c))**2;
+  return 0.5*((1-rs)/(1+rs)+(1-rp)/(1+rp));}
+const _fT0=fresnelPaneT(1);
+function glassOf(c){if(!c||!c.glass||c.glass.open)return null;const T=GLASS_TYPES[c.glass.t]||GLASS_TYPES.clear,K=GLASS_KINDS[c.glass.kind]||GLASS_KINDS.slide2;
+  return {tau:T.tau*(1-K.frame),rho:T.rho,panes:T.panes,head:Math.max(0.5,+c.glass.head||2.4)};}
+// transmittance for a ray meeting the glass at incidence cosine ci
+function glassT(g,ci){const r=fresnelPaneT(ci)/_fT0;return g.tau*(g.panes>1?r*r:r);}
 function removeWallCut(cid){for(const r of rooms)if(r.cuts){r.cuts=r.cuts.filter(c=>c.cid!==cid);if(!r.cuts.length)delete r.cuts;}}
 
 // SELECT TOOL (the arrow). Esc always comes back here. Click an item to pick
@@ -6030,7 +6087,12 @@ function draw(){
         const cuts=[0,L];for(const [t0,t1] of oiv[i])cuts.push(t0,t1);cuts.sort((p,q)=>p-q);
         for(let k=0;k<cuts.length-1;k++){
           const t0=cuts[k],t1=cuts[k+1];if(t1-t0<1e-6)continue;
-          const op=inIv(oiv[i],(t0+t1)/2), p0=at(t0), p1=at(t1);
+          const op=inIv(oiv[i],(t0+t1)/2), p0=at(t0), p1=at(t1), gv=op?ivAt(oiv[i],(t0+t1)/2):null;
+          if(gv&&gv[3]){   // closed glass: a double cyan line (glazing symbol)
+            const nx2=-(p1.y-p0.y)/Math.max(1e-9,Math.hypot(p1.x-p0.x,p1.y-p0.y)),ny2=(p1.x-p0.x)/Math.max(1e-9,Math.hypot(p1.x-p0.x,p1.y-p0.y)),o=2/es;
+            ctx.save();ctx.setLineDash([]);ctx.strokeStyle="#2aa7d8";ctx.lineWidth=1.4;
+            for(const sg of[-1,1]){ctx.beginPath();ctx.moveTo(px(p0.x+nx2*o*sg),py(p0.y+ny2*o*sg));ctx.lineTo(px(p1.x+nx2*o*sg),py(p1.y+ny2*o*sg));ctx.stroke();}
+            ctx.restore();continue;}
           ctx.setLineDash(op?[4,5]:[]);ctx.lineWidth=op?1:(selr?3:2);
           ctx.beginPath();ctx.moveTo(px(p0.x),py(p0.y));ctx.lineTo(px(p1.x),py(p1.y));ctx.stroke();
         }
@@ -6657,6 +6719,7 @@ function setMode(m){
   if(m!=="place"&&selectedStrip!=null){selectedStrip=null;renderStrips();}
   if(m!=="select"){selClear();selBox=null;selMove=null;}
   if(m!=="cutwall")cutPts=[];
+  _cutGlass=false;{const gb=document.getElementById("glassDoorBtn");if(gb)gb.classList.remove("active");}
   mode=m;document.body.dataset.mode=m;if(typeof setTab==="function"){if(m==="rooms"||m==="cutwall"||m==="vplane"||m==="ramp")setTab("rooms");else if(m==="furn")setTab("furn");}calA=null;roomA=null;measA=null;selectedMeas=null;gridDrag=null;detA=null;roomDrag=null;if(m!=="rooms")selectedRoom=null;
   furnA=null;if(m!=="furn")selectedObst=null;
   $("calibrateBtn").classList.toggle("active",m==="calibrate");
@@ -7728,7 +7791,7 @@ function renderRooms(){
       const other=rooms.filter(q=>q!==r&&q.cuts&&q.cuts.some(k=>k.cid===c.cid)).map(q=>q.name||"Room");
       const w=document.createElement("div");w.style.cssText="display:flex;align-items:center;gap:5px;width:100%";
       const t=document.createElement("span");t.style.flex="1";
-      t.textContent="✂ Opening "+len.toFixed(2)+" m → "+(other.length?other.join(", "):"outside");
+      t.textContent=(c.glass&&!c.glass.open?"▯ Glass ":"✂ Opening ")+len.toFixed(2)+" m → "+(other.length?other.join(", "):"outside");
       t.title="A stretch of wall removed with ✂ Cut wall. Fully open, floor to ceiling, unless 'Bulkhead' is ticked.";
       // bulkhead: the step down to the lower of the two ceilings is still there
       const bk=document.createElement("input");bk.type="checkbox";bk.checked=!!c.bulk;bk.style.margin="0";
@@ -7740,6 +7803,26 @@ function renderRooms(){
       const xb=document.createElement("button");xb.className="xbtn";xb.textContent="✕";xb.title="Put this wall back";
       xb.onclick=e=>{e.stopPropagation();withUndo(()=>removeWallCut(c.cid));renderRooms();refresh();};
       w.prepend(t);w.appendChild(xb);row2d.appendChild(w);
+      // GLASS: what fills this opening. Set on every room the cut opens (same cid).
+      {const gw=document.createElement("div");gw.className="glassrow";gw.onclick=e=>e.stopPropagation();
+        const all=fn=>{withUndo(()=>{for(const q of rooms)for(const k of q.cuts||[])if(k.cid===c.cid)fn(k);});renderRooms();refresh();};
+        const G=c.glass||null;
+        const ks=document.createElement("select");ks.title="What is in this opening. Glass: light passes reduced by the glass (at its real angle), the wall above the door head stays, and the glass reflects little.";
+        [["","Open (no wall)"],...Object.entries(GLASS_KINDS).map(([k,v])=>[k,v.label])].forEach(([v,l])=>{const o=document.createElement("option");o.value=v;o.textContent=l;ks.appendChild(o);});
+        ks.value=G?G.kind||"slide2":"";
+        ks.onchange=()=>all(k=>{if(!ks.value)delete k.glass;else k.glass=Object.assign({t:"clear",head:2.4,open:false},k.glass||{},{kind:ks.value});});
+        gw.appendChild(ks);
+        if(G){
+          const ts=document.createElement("select");ts.title="Glazing: sets transmittance and reflectance (frame allowance included per door type)";
+          Object.entries(GLASS_TYPES).forEach(([k,v])=>{const o=document.createElement("option");o.value=k;o.textContent=v.label+"  τ "+v.tau.toFixed(2);ts.appendChild(o);});
+          ts.value=G.t||"clear";ts.onchange=()=>all(k=>{k.glass.t=ts.value;});
+          const hl=document.createElement("label");hl.innerHTML="Head <input type=number min=1.8 max=6 step=0.05 style='width:52px'> m";
+          const hi=hl.querySelector("input");hi.value=G.head||2.4;hi.title="Door / glazing head height above this floor: wall above it";
+          hi.onchange=()=>{const v=parseFloat(hi.value);if(isFinite(v))all(k=>{k.glass.head=Math.max(1.8,Math.min(6,v));});};
+          const ol=document.createElement("label");ol.innerHTML="<input type=checkbox> Open";ol.title="Door left OPEN in the calculation: a plain opening. Unticked = closed (default).";
+          const oc=ol.querySelector("input");oc.checked=!!G.open;oc.onchange=()=>all(k=>{k.glass.open=oc.checked;});
+          gw.appendChild(ts);gw.appendChild(hl);gw.appendChild(ol);}
+        row2d.appendChild(gw);}
     }
     // row 3: live per-room stats
     const stat=document.createElement("div");
@@ -7891,6 +7974,16 @@ function stripMirrorAt(p){
   strips.push(...made);selClear();for(const s of made)selSet.S.add(s.id);selectedStrip=made.length===1?made[0].id:null;selSync();
   renderStrips();refresh();
 }
+// Arrow keys nudge the SELECTED ramp / travelator: 50 mm, Shift 0.5 m (15/12/2026)
+window.addEventListener("keydown",e=>{
+  if(selectedRamp==null||!/^Arrow(Left|Right|Up|Down)$/.test(e.key))return;
+  const t=e.target;if(t&&(t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT"||t.isContentEditable))return;
+  const rp=ramps.find(r=>r.id===selectedRamp);if(!rp)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  const d=e.shiftKey?0.5:0.05,dx=e.key==="ArrowLeft"?-d:e.key==="ArrowRight"?d:0,dy=e.key==="ArrowUp"?-d:e.key==="ArrowDown"?d:0;
+  withUndo(()=>{rampShift(rp,dx,dy,rampRiders(rp));});
+  refresh();renderRamps();renderStrips();
+},true);
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&pendingMirror){pendingMirror=null;const b=$("modeBanner");if(b)b.style.display="none";draw();e.stopImmediatePropagation();}},true);
 // Undo capture for everything done ON THE PLAN. Registered in the CAPTURE phase so
 // it runs before the handler below and sees the state as it was; the matching
@@ -8120,7 +8213,16 @@ cv.addEventListener("pointerdown",e=>{
     if(underlay){panStart={x:p.x,y:p.y,ox:underlay.offX,oy:underlay.offY};cv.style.cursor="grabbing";}
     return;
   }
-  if(mode==="select"){selPointer(p,e);return;}
+  // PLACE mode: once a ramp is SELECTED, its end / width handles can be dragged
+  // (the body is for placing fittings over it; move it in Select (V)).
+  if(mode==="place"&&selectedRamp!=null&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey){const sr=ramps.find(r=>r.id===selectedRamp);
+    if(sr&&rampHandles(sr).some(H=>Math.hypot(H.x-p.x,H.y-p.y)<10/effScale())&&!hitLight(p)&&rampGrab(p))return;}   // handles only: a click on the body still places a fitting
+  // Select (V): a travelator / ramp is picked and dragged here too (Gus 15/12/2026:
+  // it could only be moved with the Ramp or Rooms tool). Fittings, strips and
+  // furniture over it win; its body or a handle of the selected one otherwise.
+  if(mode==="select"&&ramps.length&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&(()=>{const it=selItemAt(p);if(!it)return true;
+      if(it.k!=="S")return false;const h=rampHit(p);return !!h&&rampRiders(h).some(st=>st.id===it.id);})()&&rampGrab(p)){selClear();selSync();selectedRoom=null;try{revealSelection(true);}catch(_){}return;}
+  if(mode==="select"){if(selectedRamp!=null){selectedRamp=null;renderRamps();}selPointer(p,e);return;}
   if(mode==="cutwall"){
     cutPts.push(cutSnap(p,cutPts[cutPts.length-1],ORK(e)));draw();return;
   }
@@ -9025,6 +9127,9 @@ $("defRoomBtn").onclick=()=>{
   }
   setMode(mode==="rooms"?"place":"rooms");
 };
+$("glassDoorBtn").onclick=()=>{if(!rooms.length){alert("Draw the rooms first — the glass door goes in a room wall.");return;}
+  if(mode==="cutwall"&&_cutGlass){setMode("select");return;}setMode("cutwall");_cutGlass=true;$("glassDoorBtn").classList.add("active");$("cutWallBtn").classList.remove("active");
+  const b=$("modeBanner");if(b){b.style.display="block";b.textContent="▯ Glass door: click points along the wall where the glass is (it snaps to corners and edges; Shift = straight), then press ENTER. Closed glass sliding door by default - change type / head / open in the room card.";}};
 $("cutWallBtn").onclick=()=>{if(!rooms.length){alert("Draw the rooms first — ✂ Cut wall removes a wall between rooms.");return;}setMode(mode==="cutwall"?"select":"cutwall");};
 $("clearRooms").onclick=()=>{
   if(rooms.length&&!confirm("Clear ALL rooms? Fittings stay; room numbering restarts at Room 1."))return;
@@ -9232,13 +9337,20 @@ function rampHandrails(rp){
 // a ramp's body: select it and drag to move. Handrail LED runs added with
 // + Handrail LED (st.ramp) follow the ramp they belong to.
 var rampDrag=null;
+// LED runs lying ON a ramp (hand-drawn handrail / balustrade strips, not linked
+// with st.ramp) ride along when the ramp is moved (Gus 15/12/2026).
+function rampRiders(rp){return strips.filter(st=>st.ramp==null&&st.pts.every(q=>{const l=rampLocal(rp,q.x,q.y);return l&&l.t>-0.12&&l.t<1.12&&Math.abs(l.s)<=(+rp.w||1.6)/2+0.35;}));}
+function rampShift(rp,dx,dy,riders){const r3=v=>+v.toFixed(3);
+  rp.ax=r3(rp.ax+dx);rp.ay=r3(rp.ay+dy);rp.bx=r3(rp.bx+dx);rp.by=r3(rp.by+dy);
+  for(const st of riders||[]){st.pts=st.pts.map(q=>({x:r3(q.x+dx),y:r3(q.y+dy)}));st.bend=(st.bend||[]).map(q=>q?{x:r3(q.x+dx),y:r3(q.y+dy)}:null);}
+  rampSyncRails(rp);}
 function rampHandles(rp){const G=rampGeom(rp);if(!G)return[];const h=(+rp.w||1.6)/2,mx=(G.ax+G.bx)/2,my=(G.ay+G.by)/2;
   return[{k:"a",x:G.ax,y:G.ay},{k:"b",x:G.bx,y:G.by},{k:"w",x:mx+G.pX*h,y:my+G.pY*h},{k:"w",x:mx-G.pX*h,y:my-G.pY*h}];}
 function rampGrab(p){
   const tol=10/effScale(),sel=ramps.find(r=>r.id===selectedRamp);
   if(sel)for(const H of rampHandles(sel))if(Math.hypot(H.x-p.x,H.y-p.y)<tol){rampDrag={k:H.k,id:sel.id};return true;}
   const h=rampHit(p);if(!h)return false;
-  selectedRamp=h.id;rampDrag={k:"m",id:h.id,last:p};renderRamps();draw();return true;
+  selectedRamp=h.id;rampDrag={k:"m",id:h.id,last:p,riders:rampRiders(h)};renderRamps();draw();return true;
 }
 function rampSyncRails(rp){
   const G=rampGeom(rp);if(!G)return;const off=(+rp.w||1.6)/2-0.05;
@@ -9250,7 +9362,7 @@ function rampDragMove(p,e){
   const r=ramps.find(x=>x.id===rampDrag.id);if(!r){rampDrag=null;return;}
   const r3=v=>+v.toFixed(3);
   if(rampDrag.k==="m"){const dx=p.x-rampDrag.last.x,dy=p.y-rampDrag.last.y;
-    r.ax=r3(r.ax+dx);r.ay=r3(r.ay+dy);r.bx=r3(r.bx+dx);r.by=r3(r.by+dy);rampDrag.last=p;}
+    rampShift(r,dx,dy,rampDrag.riders);rampDrag.last=p;}
   else if(rampDrag.k==="a"||rampDrag.k==="b"){
     const o=rampDrag.k==="a"?{x:r.bx,y:r.by}:{x:r.ax,y:r.ay},q=orthoSnap(o,p,e?ORK(e):false);
     if(Math.hypot(q.x-o.x,q.y-o.y)<0.5)return;
@@ -9321,6 +9433,20 @@ function renderRamps(){
     f("Surface ρ","rho",0,0.95,0.01,"Reflectance of the walking / driving surface");
     f("Soffit ρ","rhoC",0,0.95,0.01,"Reflectance of the ceiling / soffit over the ramp");
     if((rp.sides||K.sides)==="walls")f("Side walls ρ","rhoW",0,0.95,0.01,"Reflectance of the side walls");
+    // EXACT PLACEMENT (Gus 15/12/2026): bottom end X / Y moves the whole ramp;
+    // length and direction keep the bottom end where it is.
+    if(G){const pos=(lbl,val,step,tip,set)=>{const r=document.createElement("div");r.className="row";r.title=tip;
+        const sp=document.createElement("span");sp.textContent=lbl;const i=document.createElement("input");i.className="num";i.type="number";i.step=step;i.value=val;
+        i.onchange=()=>{const v=parseFloat(i.value);if(!isFinite(v))return;withUndo(()=>{set(v);rampSyncRails(rp);});refresh();};
+        r.appendChild(sp);r.appendChild(i);c.appendChild(r);};
+      const dir=((Math.atan2(rp.by-rp.ay,rp.bx-rp.ax)*180/Math.PI)%360+360)%360;
+      const mv=(nx,ny)=>rampShift(rp,nx-rp.ax,ny-rp.ay,rampRiders(rp));
+      const setLD=(Lm,dg)=>{const a=dg*Math.PI/180;rp.bx=+(rp.ax+Lm*Math.cos(a)).toFixed(3);rp.by=+(rp.ay+Lm*Math.sin(a)).toFixed(3);};
+      pos("Bottom end X (m)",+rp.ax.toFixed(3),0.05,"Moves the whole ramp so its bottom-end centre is at this X (plan metres). Arrow keys nudge the selected ramp 50 mm (Shift: 0.5 m).",v=>mv(v,rp.ay));
+      pos("Bottom end Y (m)",+rp.ay.toFixed(3),0.05,"Moves the whole ramp so its bottom-end centre is at this Y (plan metres)",v=>mv(rp.ax,v));
+      pos("Length on plan (m)",+G.L.toFixed(3),0.05,"Plan length, bottom end fixed",v=>setLD(Math.max(0.5,v),dir));
+      pos("Direction (°)",+dir.toFixed(1),1,"Direction from bottom to top on the plan: 0 = +X (right), 90 = +Y (down the plan), bottom end fixed",v=>setLD(G.L,v));
+    }
     f("Bottom level (m)","zb",-20,60,0.05,"Walking surface level at the bottom end, above the datum (lower floor = 0)");
     f("Top level (m)","zt",-20,60,0.05,"Walking surface level at the top end — normally the upper floor level");
     f("Ceiling above, bottom (m)","hb",1.8,30,0.05,"Ceiling / soffit height ABOVE the walking surface at the bottom end");
@@ -10278,7 +10404,7 @@ function build3DScene(){
   }else{
     for(const r of rooms){
       // soffit heights made relative to the plane, like wallH
-      const oiv=roomOpenIv(r,room.ceilH).map(l=>l.map(v=>[v[0],v[1],v[2]-room.workPlane]));
+      const oiv=roomOpenIv(r,room.ceilH).map(l=>l.map(v=>v[3]?[v[0],v[1],v[2]-room.workPlane,v[3]]:[v[0],v[1],v[2]-room.workPlane]));
       regs.push({name:r.name||"Room",pts:r.pts,ls:roomLights(r),open:!!r.open,lv:+r.level||0,   // one room per fitting; lv = floor level (A18)
         wallH:Math.max(0.3,roomCeilOf(r,room.ceilH)-room.workPlane),openIv:oiv.some(l=>l.length)?oiv:null});
     }
@@ -10426,7 +10552,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   const labels=[];     // room name chips, placed last
   const faces=[];      // every wall quad and floor cell, depth-sorted below
   const wallEdges=[];  // wall top rails and corners, drawn over the surfaces
-  const P0=P, levelDrops=[], groundFloors=[];   // levelDrops: dashed lines from a raised room's corners to the ground
+  const P0=P, levelDrops=[], groundFloors=[], raisedFloors=[];   // levelDrops: dashed lines from a raised room's corners to the ground
   for(const r of regs){
     // A18: a room on an upper floor is drawn at its level (an upper lobby
     // at the top of a travelator), so everything in this block is lifted.
@@ -10459,9 +10585,13 @@ function drawScene3D(g,X,Y,BW,BH,scene){
         const t0=s/ns,t1=(s+1)/ns;
         // wall removed here — except the bulkhead down to a lower neighbour ceiling
         let zb=0;const ivm=oivE&&oivE.length?ivAt(oivE,len*(t0+t1)/2):null;
-        if(ivm){if(!(ivm[2]<wallH-0.01))continue;zb=Math.max(0,ivm[2]);}
         const ax=a.x+(b.x-a.x)*t0,ay=a.y+(b.y-a.y)*t0;
         const bx=a.x+(b.x-a.x)*t1,by=a.y+(b.y-a.y)*t1;
+        // closed GLASS door / panel: a pale see-through pane up to the head
+        if(ivm&&ivm[3]){const zh=Math.max(0.05,Math.min(wallH,ivm[2]));
+          faces.push({d:(ax+bx)/2+(ay+by)/2,wall:1,q:[P(ax,ay,0),P(bx,by,0),P(bx,by,zh),P(ax,ay,zh)],
+            fill:plot3Dmono?"rgba(200,200,200,0.35)":"rgba(150,205,235,0.38)",edge:"rgba(0,0,0,0)"});}   // no per-segment seams across the pane
+        if(ivm){if(!(ivm[2]<wallH-0.01))continue;zb=Math.max(0,ivm[2]);}
         // Walls take the same ramp as the floor but blended well toward white, so the
         // room reads as a volume without competing with the work-plane colours.
         const mxp=(ax+bx)/2, myp=(ay+by)/2;
@@ -10514,6 +10644,11 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     // walls cleanly, whatever shape the room is.
     const scr=pts.map(p=>P(p.x,p.y,0));
     if(!LV&&!window.__floorTiles3D)groundFloors.push(pts);   // HI-RES raster below (15/12/2026)
+    // A RAISED floor (upper lobby at a travelator) is one solid face filled with
+    // its own high-res image, depth-sorted like any face. It used to be ~0.5 m
+    // tiles at 80% opacity, whose overlaps drew a mesh across the floor.
+    else if(LV&&!window.__floorTiles3D){const F={pts,LV,P,bx0,by0,bx1,by1};raisedFloors.push(F);
+      faces.push({d:pts.reduce((a,q)=>a+q.x+q.y,0)/pts.length,wall:0,floor:0,q:pts.map(q=>P(q.x,q.y,0)),fill:null,edge:null,rf:F});}
     else for(let j=0;j<SY;j++)for(let i=0;i<SX;i++){
       const cx=bx0+(i+0.5)*dx,cy=by0+(j+0.5)*dy;
       const c0={x:bx0+i*dx,y:by0+j*dy},c1={x:bx0+(i+1)*dx,y:by0+j*dy},
@@ -10672,6 +10807,17 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     floorR={RX,RY,hx:h,hy:h,ox0,oy0,vals,mask};
     }
   }
+  {const HFr=hiField(), Er=plot3Dmono?null:(HFr?null:hfSample(result,L,W,obMask));
+   for(const F of raisedFloors){
+    const fw=Math.max(0.1,F.bx1-F.bx0),fh=Math.max(0.1,F.by1-F.by0),h=Math.max(0.025,Math.sqrt(fw*fh/200000));
+    const RX=Math.ceil(fw/h)+2,RY=Math.ceil(fh/h)+2,ox0=F.bx0-h,oy0=F.by0-h,v=new Float32Array(RX*RY);
+    const hv=(x,y)=>{if(!HFr)return Er(x,y);   // bilinear in the shared field
+      const fx=Math.max(0,Math.min(HFr.RX-1.001,x/HFr.L*HFr.RX-0.5)),fy=Math.max(0,Math.min(HFr.RY-1.001,y/HFr.W*HFr.RY-0.5)),i=Math.floor(fx),j=Math.floor(fy),tx=fx-i,ty=fy-j,V=HFr.vals,R=HFr.RX;
+      return (V[j*R+i]*(1-tx)+V[j*R+i+1]*tx)*(1-ty)+(V[(j+1)*R+i]*(1-tx)+V[(j+1)*R+i+1]*tx)*ty;};
+    for(let j=0;j<RY;j++)for(let i=0;i<RX;i++){const x=Math.min(F.bx1,Math.max(F.bx0,ox0+(i+0.5)*h)),y=Math.min(F.by1,Math.max(F.by0,oy0+(j+0.5)*h));
+      v[j*RX+i]=plot3Dmono?lumFloor(x,y):hv(x,y);}
+    Object.assign(F,{RX,RY,h,ox0,oy0,v});
+  }}
   // Far surfaces first. At equal depth a wall goes down before the floor cell that
   // meets it, so the join reads cleanly instead of the floor nibbling the skirting.
   if(plot3Dmono){
@@ -10679,6 +10825,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     // bright patch under a fitting cannot crush the rest of the render to black.
     const all=[];
     for(const f of faces)if(f.lum)for(const v of f.lum)if(isFinite(v))all.push(v);
+    for(const F of raisedFloors)for(let m=0;m<F.v.length;m+=7)all.push(F.v[m]);
     if(floorR&&floorR.mask){const st=Math.max(1,Math.round(floorR.vals.length/60000));for(let m=0;m<floorR.vals.length;m+=st){const v=floorR.vals[m];if(v===v&&floorR.mask[m*4+3]>200)all.push(v);}}
     all.sort((a,b)=>a-b);
     // Lmid sets the exposure (mean -> mid grey); Lmax only labels the key.
@@ -10712,8 +10859,24 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     g.drawImage(oc,0,0);
     g.restore();
   }
+  // drop-lines under a raised floor go down BEFORE the surfaces, so the floor hides them
+  if(levelDrops.length){g.save();g.setLineDash([5,4]);g.strokeStyle="rgba(60,70,80,.55)";g.lineWidth=1;
+    for(const[a,b]of levelDrops){g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();}g.restore();}
+  for(const F of raisedFloors){
+    const oc=document.createElement("canvas");oc.width=F.RX;oc.height=F.RY;const og=oc.getContext("2d"),im=og.createImageData(F.RX,F.RY),D=im.data;
+    for(let m=0;m<F.v.length;m++){const v=F.v[m];let c;
+      if(plot3Dmono){const t=Math.max(0,v)/(Math.max(0,v)+Lmid);const gv=MONO_LO+(MONO_HI-MONO_LO)*t;c=[gv,gv,gv];}
+      else c=ramp3D(Math.max(0,Math.min(1,v/vmax)));
+      D[m*4]=c[0];D[m*4+1]=c[1];D[m*4+2]=c[2];D[m*4+3]=255;}
+    og.putImageData(im,0,0);
+    const pat=g.createPattern(oc,"no-repeat"),O=F.P(F.ox0,F.oy0,0),EX=F.P(F.ox0+1,F.oy0,0),EY=F.P(F.ox0,F.oy0+1,0);
+    pat.setTransform(new DOMMatrix([(EX.x-O.x)*F.h,(EX.y-O.y)*F.h,(EY.x-O.x)*F.h,(EY.y-O.y)*F.h,O.x,O.y]));
+    F.pat=pat;
+  }
   for(const f of faces){
     const q=f.q;
+    if(f.rf){g.save();g.imageSmoothingEnabled=true;try{g.imageSmoothingQuality="high";}catch(e){}g.fillStyle=f.rf.pat;
+      g.beginPath();g.moveTo(q[0].x,q[0].y);for(let i=1;i<q.length;i++)g.lineTo(q[i].x,q[i].y);g.closePath();g.fill();g.restore();continue;}
     if(f.clip){                                             // boundary cell: trim to the room
       g.save();
       g.beginPath();
@@ -10751,8 +10914,6 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     g.closePath();g.stroke();
   }
   // --- raised rooms: corner drop-lines to the ground ---
-  if(levelDrops.length){g.save();g.setLineDash([5,4]);g.strokeStyle="rgba(60,70,80,.55)";g.lineWidth=1;
-    for(const[a,b]of levelDrops){g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();}g.restore();}
   // --- ramps: walkway edges, level drop-lines and RL tags ---
   for(const T of rampTags){
     g.strokeStyle="#1d2a33";g.lineWidth=2;

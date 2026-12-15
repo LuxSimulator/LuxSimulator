@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="548f11e 2026-12-15T12:24:04+10:00">
+<meta name="lux-build" content="7c4bbc7 2026-12-15T13:41:45+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -5638,14 +5638,22 @@ function draw(){
   // High-resolution field when it is ready (see buildHiField); the grid until then.
   const HF=hiField();if(!HF&&!fastPreview&&!printPlan)scheduleHiField();
   const SRC=HF?HF.vals:grid, SX=HF?HF.RX:nx, SY=HF?HF.RY:ny;
-  const off=document.createElement("canvas");off.width=SX;off.height=SY;
-  const octx=off.getContext("2d"),img=octx.createImageData(SX,SY);
-  const HG=0.72;   // display gamma for perceptual brightness falloff
-  for(let i=0;i<SRC.length;i++){
-    const[r,g,b]=ramp(Math.pow(Math.min(1,SRC[i]/denom),HG));
-    img.data[i*4]=r;img.data[i*4+1]=g;img.data[i*4+2]=b;img.data[i*4+3]=255;
+  // LAG FIX (15/12/2026): the coloured image is cached and rebuilt only when the
+  // data, the scale or the colour ramp change - not on every redraw (a hover or
+  // pan redraws ~60x a second; rebuilding 300k pixels each time cost ~28 ms).
+  const rk=String(ramp(0.25))+String(ramp(0.75));
+  let off=_heatImg&&_heatImg.src===SRC&&_heatImg.den===denom&&_heatImg.rk===rk?_heatImg.cnv:null;
+  if(!off){
+    off=document.createElement("canvas");off.width=SX;off.height=SY;
+    const octx=off.getContext("2d"),img=octx.createImageData(SX,SY);
+    const HG=0.72;   // display gamma for perceptual brightness falloff
+    for(let i=0;i<SRC.length;i++){
+      const[r,g,b]=ramp(Math.pow(Math.min(1,SRC[i]/denom),HG));
+      img.data[i*4]=r;img.data[i*4+1]=g;img.data[i*4+2]=b;img.data[i*4+3]=255;
+    }
+    octx.putImageData(img,0,0);
+    _heatImg={src:SRC,den:denom,rk,cnv:off};
   }
-  octx.putImageData(img,0,0);
   ctx.imageSmoothingEnabled=true;try{ctx.imageSmoothingQuality="high";}catch(e){}
   ctx.globalAlpha=underlay?(+$("hOpacity").value)/100:1;
   ctx.drawImage(off,px(0),py(0),roomW,roomH);
@@ -6896,7 +6904,11 @@ function ensureFine(){if(_fineT){clearTimeout(_fineT);_fineT=0;compute();updateS
 // fine grid has settled (abandoned as soon as anything changes). Report:
 // ~1.5M samples, built before the pages are drawn (cached on the result).
 const HF_SCREEN=300000, HF_REPORT=1500000;
-var _hfT=0,_hfJob=null;
+var _hfT=0,_hfJob=null,_heatImg=null,_lastPtr=0;
+// the background build steps aside while the mouse is moving or a key is down
+addEventListener("pointermove",()=>{_lastPtr=performance.now();},{capture:true,passive:true});
+addEventListener("keydown",()=>{_lastPtr=performance.now();},{capture:true,passive:true});
+addEventListener("wheel",()=>{_lastPtr=performance.now();},{capture:true,passive:true});
 function hfSample(R,L,W,obMask){
   const {grid,nx,ny}=R, DA=R.dirAt, DC=DA?(R._dc||(R._dc=new Float32Array(grid.length).fill(NaN))):null;
   const cc=k=>{let v=DC[k];if(v!==v){v=DA(((k%nx)+0.5)*L/nx,(Math.floor(k/nx)+0.5)*W/ny,k);DC[k]=v;}return v;};
@@ -6945,12 +6957,13 @@ function buildHiField(N,sync){
   if(_hfJob&&_hfJob.R===R)return null;   // already building for this result
   let q=0;const job={R};_hfJob=job;
   const step=()=>{if(_hfJob!==job||R!==result)return;   // something changed: abandon
-    const t0=performance.now();while(q<rows.length&&performance.now()-t0<25){const [f,j]=rows[q++];f(j);}
-    if(q<rows.length){setTimeout(step,0);return;}
+    if(performance.now()-_lastPtr<250){setTimeout(step,150);return;}   // user busy: wait
+    const t0=performance.now();while(q<rows.length&&performance.now()-t0<8){const [f,j]=rows[q++];f(j);}
+    if(q<rows.length){setTimeout(step,4);return;}
     F.done=true;R._hf=F;_hfJob=null;if(!fastPreview)draw();};
   step();return null;
 }
-function scheduleHiField(){if(_hfT||(_hfJob&&_hfJob.R===result))return;_hfT=setTimeout(()=>{_hfT=0;if(fastPreview||_fineT)return scheduleHiField();buildHiField(HF_SCREEN,false);},300);}
+function scheduleHiField(){if(_hfT||(_hfJob&&_hfJob.R===result))return;_hfT=setTimeout(()=>{_hfT=0;if(fastPreview||_fineT||performance.now()-_lastPtr<250)return scheduleHiField();buildHiField(HF_SCREEN,false);},700);}
 function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();computeQuick();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(typeof renderRamps==="function")renderRamps();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
 
 // ---------------- undo / redo ----------------

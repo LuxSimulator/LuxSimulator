@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="d13e094 2026-12-15T15:05:47+10:00">
+<meta name="lux-build" content="8c32cf4 2026-12-15T15:34:21+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -2840,7 +2840,29 @@ function sourceCutoff(s,maxR){
   for(let R=step;R<=maxR;R+=step)if(contrib(R)>=eps)last=R;
   return Math.min(maxR,last+step);
 }
-function compute(){
+// SLICED COMPUTE (15/12/2026). The engine body is a generator so the app can
+// run it in ~12 ms slices between mouse / key events (computeJob) instead of
+// freezing for seconds on a big plan. It only yields between SOURCES of the
+// scatter loop, and only when _sliceOn: compute() runs it straight through and
+// is bit-for-bit the same engine (golden suite).
+var _sliceOn=false,_sliceEnd=0,_cJob=null,_lastComputeMs=0;
+function compute(){_cJob=null;const t=performance.now(),g=computeGen();while(!g.next().done);if(!fastPreview)_lastComputeMs=performance.now()-t;}
+function computeJob(fine,done){const id={};_cJob=id;const g=computeGen();let first=true,cpu=0;
+  const step=()=>{if(_cJob!==id)return;const t=performance.now();_sliceOn=true;_sliceEnd=t+12;
+    if(first)_deferFine=!fine;        // read once, at the top of the first slice
+    let r;try{r=g.next();}catch(e){_cJob=null;throw e;}finally{_sliceOn=false;if(first){_deferFine=false;first=false;}}
+    cpu+=performance.now()-t;
+    if(r.done){_lastComputeMs=cpu;
+      // the exact room figures (point-by-point direct) one room per slice, so
+      // their ~0.3 s does not land as one freeze when the result arrives
+      const rs=rooms.slice();const warm=()=>{if(_cJob!==id)return;_daBudget=performance.now()+12;
+        try{while(rs.length){try{roomAvgLux(rs[0]);}catch(e){if(e===_DA_STOP)throw e;}rs.shift();}}catch(e){}finally{_daBudget=0;}
+        if(rs.length){_sliceQ=warm;_sliceCh.port2.postMessage(0);}else{_cJob=null;if(done)done();}};
+      if(result&&result.dirAt){_sliceQ=warm;_sliceCh.port2.postMessage(0);}else{_cJob=null;if(done)done();}}
+    else _sliceCh.port2.postMessage(0);};
+  _sliceQ=step;step();}
+var _sliceQ=null,_sliceCh=new MessageChannel();_sliceCh.port1.onmessage=()=>{if(_sliceQ)_sliceQ();};
+function* computeGen(){
   const room=roomVals();
   const L=room.length,W=room.width;
   const srcs=[];
@@ -3151,6 +3173,7 @@ function compute(){
   // source is bounded by its PEAK intensity at every angle, which can only
   // over-reach — the cutoff may do more work than it needs to, never less.
   for(const s of srcs){
+    if(_sliceOn&&performance.now()>_sliceEnd)yield;
     const base=wpArr?{...s,h:Math.max(0.1,s.mh-wpMin)}:s;
     s.rCut=sourceCutoff(s.aim?{...base,ies:null,m:0,
       I0:(s.ies?IES.vertMaxAt(s.ies,0)*s.iesScale:s.I0)}:base,maxR);
@@ -3158,6 +3181,7 @@ function compute(){
   const cw=L/nx, ch=W/ny;
   let gPre=null;
   for(const s of srcs){
+    if(_sliceOn&&performance.now()>_sliceEnd)yield;
     if(s.strip&&!gPre)gPre=grid.slice();
     // A fitting mounted BELOW the plane being assessed throws its light
     // downward and outward, away from that plane, so it contributes nothing to
@@ -3176,6 +3200,7 @@ function compute(){
     // Hoisted for the single-plane case; re-read per cell only when wpArr exists.
     let h=s.h, h2=h*h;
     for(let iy=iy0;iy<=iy1;iy++){
+      if(_sliceOn&&(iy&7)===0&&performance.now()>_sliceEnd)yield;   // big sources pause between rows
       const cy=((iy+0.5)/ny)*W, dy=cy-s.y, dy2=dy*dy;
       const rowBase=iy*nx;
       for(let ix=ix0;ix<=ix1;ix++){
@@ -3395,6 +3420,7 @@ function compute(){
     }
     // LED strips: where each sub-source's light goes (ceiling / walls / floor)
     for(const s2 of stripAll){
+      if(_sliceOn&&performance.now()>_sliceEnd)yield;
       let rg=0;
       if(rooms.length){const ri=roomIndexNear(s2.probe||s2,0.45);rg=ri>=0?regOfRoom[ri]:-1;}
       if(rg<0||!regions[rg])continue;
@@ -3410,6 +3436,7 @@ function compute(){
     // are cast into the region's strip deposit, always (the magnitude needs it).
     const BOUNCE_RAD=!(typeof window!=="undefined"&&window.__bounceHeur);
     if(BOUNCE_RAD||!fastPreview)for(const s2 of srcs){
+      if(_sliceOn&&performance.now()>_sliceEnd)yield;
       if(s2.strip||!(s2.fl>0))continue;
       if(s2.batS&&s2.batI!==(s2.batS>>1))continue;        // one cast per batten, from its middle
       let rg=0;
@@ -3426,6 +3453,7 @@ function compute(){
     // room cavity: walls up to ceiling height; effective surface reflectance
     const cellA=(L/nx)*(W/ny);
     for(const reg of regions){
+      if(_sliceOn&&performance.now()>_sliceEnd)yield;
       // Cells and their direct-flux sum came from the single pass above.
       const cellIdx=reg.idx, n=cellIdx.length, sumE=reg.sumE;
       if(n<1)continue;
@@ -3927,6 +3955,7 @@ function compute(){
         rooms.forEach((r,ri)=>{if(ends.some(p=>pip(p,r.pts)||distToPoly(p,r.pts)<0.6))touch.add(ri);});}
       const S=[];
       for(const s of srcs){
+        if(_sliceOn&&performance.now()>_sliceEnd)yield;
         const ri=s.room!=null?s.room:(rooms.length?wallRoomIndex(s.probe||s,0.45):-1);
         if(walls&&ri>=0&&!touch.has(ri))continue;
         if(sideWalls||closedEnds){const q=rampLocal(rp,s.x,s.y);
@@ -3970,6 +3999,7 @@ function compute(){
       const at=(t,so,up)=>[G.ax+G.ux*G.L*t+G.pX*so, G.ay+G.uy*G.L*t+G.pY*so, rp.zb+G.dz*t+(up||0)];
       const Ed=new Float32Array(cols*rows);
       for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+        if((c&7)===0&&_sliceOn&&performance.now()>_sliceEnd)yield;
         const[px,py,z]=at((c+0.5)/cols,((r+0.5)/rows-0.5)*w,0.005);
         Ed[r*cols+c]=Edir(px,py,z,nX,nY,nZ);
       }
@@ -5228,6 +5258,16 @@ function renderStrips(){
     row("Installation",sel(Object.keys(STRIP_MOUNTS).map(k=>[k,STRIP_MOUNTS[k].label]),st.mount||"recessed",v=>edit(()=>{
       st.mount=v;lastStripMount=v;st.mh=stripDefaultH(v,st.pts[0]);
       if(STRIP_MOUNTS[v].up!=null)st.up=STRIP_MOUNTS[v].up;else delete st.up;})));
+    // LENGTH: the start stays put, the far end slides along its last segment
+    // (a curved last segment keeps its bow); total length exact to 1 mm.
+    row("Length (m)",num(+L.toFixed(3),0.1,2000,0.1,v=>{const P=st.pts;if(P.length<2)return;
+      const a=P[P.length-2],b=P[P.length-1],ch=Math.hypot(b.x-a.x,b.y-a.y);if(ch<1e-6)return;
+      const ux=(b.x-a.x)/ch,uy=(b.y-a.y)/ch,bi=P.length-2;
+      if(stripLen(st)-ch*1.0>=v-0.05&&!st.smooth&&!(st.bend&&st.bend[bi])){alert("That is shorter than the run's other segments - shorten it by dragging its points.");renderStrips();return;}
+      edit(()=>{for(let k=0;k<8;k++){const d=v-stripLen(st);if(Math.abs(d)<5e-4)break;
+          const c=Math.hypot(b.x-a.x,b.y-a.y);if(c+d<0.05)break;
+          b.x=+(b.x+ux*d).toFixed(4);b.y=+(b.y+uy*d).toFixed(4);
+          if(st.bend&&st.bend[bi]){st.bend[bi]={x:st.bend[bi].x+ux*d/2,y:st.bend[bi].y+uy*d/2};}}});}));
     row("Height (m)",num(st.mh,0,15,0.05,v=>edit(()=>{st.mh=+v.toFixed(2);})));
     if(M.aimed){
       row("Aim ° from straight down",num(stripTiltOf(st),0,180,5,v=>edit(()=>{st.tilt=Math.max(0,Math.min(180,v));})));
@@ -5443,8 +5483,10 @@ function selectAll(){
 // A fitting / strip / furniture under the cursor keeps priority.
 function roomEditGrab(p){const r=rooms.find(x=>x.id===selectedRoom);if(!r)return false;
   const es=effScale(),vt=Math.max(0.1,10/es),et=Math.max(0.08,8/es),it=selItemAt(p);
-  if(it&&it.k!=="R")return false;
+  // the selected room's corner handles win (they are drawn on top); edges and
+  // body give way to a fitting / strip / furniture under the cursor
   for(let vi=0;vi<r.pts.length;vi++)if(Math.hypot(r.pts[vi].x-p.x,r.pts[vi].y-p.y)<vt){roomDrag={t:"v",id:r.id,vi,sel:true};return true;}
+  if(it&&it.k!=="R")return false;
   for(let i=0;i<r.pts.length;i++){const a=r.pts[i],b=r.pts[(i+1)%r.pts.length];
     if(distToSeg(p,a,b)<et){const np=nearestOnSeg(p,a,b);r.pts.splice(i+1,0,{x:+np.x.toFixed(2),y:+np.y.toFixed(2)});roomDrag={t:"v",id:r.id,vi:i+1,sel:true,ins:true};draw();return true;}}
   if(!it&&pip(p,r.pts)&&roomContaining(p)===r){roomDrag={t:"m",id:r.id,last:p,sel:true,start:p};return true;}
@@ -6971,8 +7013,11 @@ function computeQuick(){_deferFine=!_forceFine;try{compute();}finally{_deferFine
 var _ptrDown=false;addEventListener("pointerdown",()=>{_ptrDown=true;_lastPtr=performance.now();},{capture:true,passive:true});
 addEventListener("pointerup",()=>{_ptrDown=false;_lastPtr=performance.now();},{capture:true,passive:true});
 function scheduleFine(){clearTimeout(_fineT);_fineT=setTimeout(function run(){if(fastPreview||_ptrDown||performance.now()-_lastPtr<600){_fineT=setTimeout(run,200);return;}
-  _fineT=0;_forceFine=true;try{refresh();}finally{_forceFine=false;}},600);}
-function ensureFine(){if(_fineT){clearTimeout(_fineT);_fineT=0;compute();updateStats();}}
+  if(_cJob){_fineT=setTimeout(run,200);return;}   // a quick job still running: after it
+  _fineT=0;computeJob(true,refreshTail);},600);}
+// refresh() without the compute: what follows a finished background pass
+function refreshTail(){sizeCanvas();draw();updateStats();if(typeof renderVplanes==="function")renderVplanes();if(typeof renderRamps==="function")renderRamps();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
+function ensureFine(){if(_fineT||_cJob){clearTimeout(_fineT);_fineT=0;_cJob=null;compute();updateStats();}}
 // ---- HIGH-RESOLUTION LIGHT FIELD (Gus 15/12/2026) --------------------------
 // One fine raster of work-plane illuminance over the whole plot, shared by the
 // 2D plan heat map (screen and report) and the colour 3D page. Each sample =
@@ -7023,28 +7068,35 @@ function buildHiField(N,sync){
   const at=(i,j)=>vals[j*RX+i];
   const fill=(i,j,ns)=>{let lo=Infinity,hi=-Infinity,sm=0;for(const v of ns){if(v<lo)lo=v;if(v>hi)hi=v;sm+=v;}
     if(hi-lo<=0.03*hi+0.2)vals[j*RX+i]=sm/ns.length;else ex(i,j);};
-  const row1=j=>{if(j%2)return;for(let i=0;i<RX;i+=2)ex(i,j);};
-  const row2=j=>{const ev=j%2===0,jn=j+1<RY&&(j+1)%2===0;
-    for(let i=ev?1:0;i<RX;i+=ev?2:1){
+  // rows are done in 32-column chunks (a = even start): same values, but a
+  // background step never has to finish a whole row (475 strip pieces x a row
+  // took ~0.25 s on the Basement travelator plan)
+  const row1=(j,a,b)=>{if(j%2)return;for(let i=a;i<b;i+=2)ex(i,j);};
+  const row2=(j,a,b)=>{const ev=j%2===0,jn=j+1<RY&&(j+1)%2===0;
+    for(let i=a+(ev?1:0);i<b;i+=ev?2:1){
       const ie=i%2===0;
       if(ev){if(i+1<RX)fill(i,j,[at(i-1,j),at(i+1,j)]);else ex(i,j);}
       else if(!jn)ex(i,j);
       else if(ie)fill(i,j,[at(i,j-1),at(i,j+1)]);
       else if(i+1<RX)fill(i,j,[at(i-1,j-1),at(i+1,j-1),at(i-1,j+1),at(i+1,j+1)]);
       else ex(i,j);}};
-  const rows=[];for(let j=0;j<RY;j++)rows.push([row1,j]);for(let j=0;j<RY;j++)rows.push([row2,j]);
-  if(sync){for(const [f,j] of rows)f(j);F.done=true;R._hf=F;return F;}
+  const rows=[];for(const f of [row1,row2])for(let j=0;j<RY;j++)for(let a=0;a<RX;a+=32)rows.push([f,j,a,Math.min(RX,a+32)]);
+  if(sync){for(const [f,j,a,b] of rows)f(j,a,b);F.done=true;R._hf=F;return F;}
   if(_hfJob&&_hfJob.R===R)return null;   // already building for this result
   let q=0;const job={R};_hfJob=job;
   const step=()=>{if(_hfJob!==job||R!==result)return;   // something changed: abandon
     if(performance.now()-_lastPtr<250){setTimeout(step,150);return;}   // user busy: wait
-    const t0=performance.now();while(q<rows.length&&performance.now()-t0<8){const [f,j]=rows[q++];f(j);}
+    const t0=performance.now();while(q<rows.length&&performance.now()-t0<8){const [f,j,a,b]=rows[q++];f(j,a,b);}
     if(q<rows.length){setTimeout(step,4);return;}
     F.done=true;R._hf=F;_hfJob=null;if(!fastPreview)draw();};
   step();return null;
 }
-function scheduleHiField(){if(_hfT||(_hfJob&&_hfJob.R===result))return;_hfT=setTimeout(()=>{_hfT=0;if(fastPreview||_fineT||performance.now()-_lastPtr<250)return scheduleHiField();buildHiField(HF_SCREEN,false);},700);}
-function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();computeQuick();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(typeof renderRamps==="function")renderRamps();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
+function scheduleHiField(){if(_hfT||(_hfJob&&_hfJob.R===result))return;_hfT=setTimeout(()=>{_hfT=0;if(fastPreview||_fineT||_cJob||performance.now()-_lastPtr<250)return scheduleHiField();buildHiField(HF_SCREEN,false);},700);}
+function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();
+  // a plan whose pass takes > 0.15 s computes in the background (slices); the
+  // plan redraws now with the edit, the lux follows in a moment
+  if(_lastComputeMs>150&&!fastPreview){computeJob(false,refreshTail);}else computeQuick();
+  sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(typeof renderRamps==="function")renderRamps();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
 
 // ---------------- undo / redo ----------------
 // Snapshot-based: every reversible action stores the whole editable state as one
@@ -8180,7 +8232,7 @@ cv.addEventListener("pointerdown",e=>{
     // a corner is currently picked up: this click DROPS it
     if(roomDrag&&roomDrag.t==="v"){
       roomDrag=null;
-      refresh();
+      renderRooms();settleEdit();
       return;
     }
     if(roomA){
@@ -8372,17 +8424,23 @@ cv.addEventListener("pointermove",e=>{
 });
 // Leave preview mode and recompute exactly. Called whenever an interaction ends.
 function endFastPreview(){
-  if(fastPreview){fastPreview=false;computeQuick();updateStats();}
+  if(fastPreview){fastPreview=false;scheduleFine();updateStats();}   // keep the preview; exact pass once idle
   draw();
 }
+// After a geometry edit (room corner / edge / move): the ~40 ms preview now,
+// the exact pass once the mouse and keys are idle - no 0.3-0.7 s wait on release.
+// (Even the preview is ~0.3 s on a plan with a travelator, so the lux follows
+// on the idle pass; the outline and the room figures over the current field
+// update at once.)
+function settleEdit(){refresh();}   // big plans: background passes (computeJob), no wait on release
 cv.addEventListener("pointerup",()=>{
   drag=null;snapGuides=null;viewPanStart=null;
   if(selBox||selMove||selRot)selPointerUp();
   if(stripDrag){stripDrag=null;renderStrips();}
   if(rampDrag){rampDrag=null;renderRamps();renderStrips();}
   if(roomDrag&&roomDrag.sel){const R=roomDrag;roomDrag=null;
-    if(R.moved){renderRooms();refresh();}else if(R.ins){const r=rooms.find(x=>x.id===R.id);if(r)r.pts.splice(R.vi,1);draw();}}   // a plain click on an edge adds no corner
-  if(roomDrag&&roomDrag.t==="m"){roomDrag=null;compute();draw();updateStats();}
+    if(R.moved){renderRooms();settleEdit();}else if(R.ins){const r=rooms.find(x=>x.id===R.id);if(r)r.pts.splice(R.vi,1);draw();}}   // a plain click on an edge adds no corner
+  if(roomDrag&&roomDrag.t==="m"){roomDrag=null;renderRooms();settleEdit();}
   if(gridDrag){gridDrag=null;compute();sizeCanvas();draw();updateStats();}
   if(panStart){panStart=null;}
   cv.style.cursor=mode==="pan"?"grab":(mode==="movegrid"?"move":(spaceDown?"grab":(mode==="select"?"default":"crosshair")));
@@ -9926,6 +9984,7 @@ function assessRegion(pts){
   }
   return assessRegion0(pts);
 }
+var _daBudget=0;const _DA_STOP={stop:1};
 function assessRegion0(pts,collect){   // collect: optional array, gets [x,y,lux] per assessed point (tests)
   const room=roomVals(),{grid,nx,ny}=result;
   const blank={avg:0,min:0,max:0,u0:0,cells:0,gx:0,gy:0,sx:0,sy:0};
@@ -9971,10 +10030,14 @@ function assessRegion0(pts,collect){   // collect: optional array, gets [x,y,lux
   // i.e. the direct part is computed at the point itself, the smooth bounce
   // stays interpolated. See dirAt in compute(). Without result.dirAt (an old
   // result) the plain interpolation stands.
-  const DA=result.dirAt;
+  // memo per point on the result (same values): lets the background warm-up
+  // stop at a time budget (_daBudget) and resume where it left off
+  const DA0=result.dirAt, DM=DA0?(result._dm||(result._dm=new Map())):null;
+  const DA=DA0?(x,y,k)=>{const key=x+","+y+","+k;let v=DM.get(key);
+    if(v===undefined){if(_daBudget&&performance.now()>_daBudget)throw _DA_STOP;v=DA0(x,y,k);DM.set(key,v);}return v;}:null;
   // per-cell dirAt, cached on the result: neighbouring points share their cells
-  const DC=DA?(result._dc||(result._dc=new Float32Array(grid.length).fill(NaN))):null;
-  const cc=(k)=>{let v=DC[k];if(v!==v){v=DA(((k%nx)+0.5)*L/nx,(Math.floor(k/nx)+0.5)*W/ny,k);DC[k]=v;}return v;};
+  const DC=DA?(result._dc||(result._dc=new Float64Array(grid.length).fill(NaN))):null;
+  const cc=(k)=>{let v=DC[k];if(v!==v){if(_daBudget&&performance.now()>_daBudget)throw _DA_STOP;v=DA0(((k%nx)+0.5)*L/nx,(Math.floor(k/nx)+0.5)*W/ny,k);DC[k]=v;}return v;};
   const sample=(ax,ay)=>{
     {const fx=ax/L*nx-0.5,fy=ay/W*ny-0.5,i0=Math.floor(fx),j0=Math.floor(fy),tx=fx-i0,ty=fy-j0;let s=0,w=0,sd=0,bw=-1,bk=-1;
       for(let dj=0;dj<2;dj++)for(let di=0;di<2;di++){const i=i0+di,j=j0+dj;

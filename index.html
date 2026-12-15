@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="1914174 2026-12-09T18:27:32+10:00">
+<meta name="lux-build" content="6007cdc 2026-12-15T12:02:49+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -5905,6 +5905,14 @@ function draw(){
       selectedMeas===m.id?"#ff4d4d":"#7dd4ff",
       m.a.lightId!=null,m.b.lightId!=null);
   }
+  if(pendingMirror&&hover&&!printPlan){
+    const X=px(hover.x),Y=py(hover.y);ctx.save();ctx.strokeStyle="#d62020";ctx.lineWidth=1.5;ctx.setLineDash([10,6]);ctx.beginPath();
+    if(pendingMirror.axis==="x"){ctx.moveTo(X,0);ctx.lineTo(X,canvasH);}else{ctx.moveTo(0,Y);ctx.lineTo(canvasW,Y);}ctx.stroke();
+    ctx.setLineDash([4,4]);ctx.strokeStyle="rgba(214,32,32,0.6)";ctx.lineWidth=2;
+    const mp=pendingMirror.axis==="x"?(q=>({x:2*hover.x-q.x,y:q.y})):(q=>({x:q.x,y:2*hover.y-q.y}));
+    for(const st of strips)if(pendingMirror.ids.includes(st.id)){const D=stripPath(st).map(mp);ctx.beginPath();D.forEach((q,i)=>i?ctx.lineTo(px(q.x),py(q.y)):ctx.moveTo(px(q.x),py(q.y)));ctx.stroke();}
+    ctx.restore();
+  }
   if(mode==="measure"&&measA&&hover&&!printPlan){
     const a=resolvePt(measA);
     drawMeasure(a,orthoSnap(a,hover,lastShift),"#9fe0ff",measA.lightId!=null,false);
@@ -7608,6 +7616,46 @@ function hitLight(p){
   }
   return best;
 }
+// LED STRIP COPY / PASTE / MIRROR (Gus 15/12/2026). A run is copied whole -
+// vertices, curve points (bend), mounting, height, aim side, cut - as a new run.
+// MIRROR COPY: pick "Mirror copy" on a run, then click where the mirror line
+// goes (vertical = left/right, horizontal = up/down), as a CAD MIRROR. The
+// geometry is reflected and the aim side flipped, because reflection reverses
+// the run's handedness: a run lighting the wall on its right, mirrored, lights
+// the mirrored wall on its left. Esc cancels.
+var stripClip=null, pendingMirror=null;
+function stripSel(){const ids=new Set(selSet.S);if(selectedStrip!=null)ids.add(selectedStrip);return strips.filter(s=>ids.has(s.id));}
+function stripClone(st,map,flip){
+  const r3=v=>+v.toFixed(3), m=q=>{const t=map(q);return{x:r3(t.x),y:r3(t.y)};};
+  const c=JSON.parse(JSON.stringify(st));c.id=nextStripId++;
+  c.pts=st.pts.map(m);c.bend=(st.bend||new Array(st.pts.length-1).fill(null)).map(q=>q?m(q):null);
+  if(flip)c.side=st.side<0?1:-1;
+  return c;
+}
+function stripCopy(list){if(!list.length)return false;stripClip=JSON.parse(JSON.stringify(list));fitClip=null;return true;}
+function stripPaste(at){
+  if(!stripClip||!stripClip.length)return;
+  const a0=stripClip[0].pts[0], dx=at?at.x-a0.x:0.6, dy=at?at.y-a0.y:0.6;
+  withUndo(()=>{const made=stripClip.map(st=>stripClone(st,q=>({x:q.x+dx,y:q.y+dy}),false));
+    strips.push(...made);selClear();for(const s of made)selSet.S.add(s.id);selectedStrip=made.length===1?made[0].id:null;selSync();});
+  renderStrips();refresh();
+}
+function stripMirrorStart(list,axis){
+  if(!list.length)return;
+  pendingMirror={axis,ids:list.map(s=>s.id)};
+  const b=$("modeBanner");if(b){b.style.display="block";
+    b.textContent="⇋ Mirror copy: click where the "+(axis==="x"?"VERTICAL (left ↔ right)":"HORIZONTAL (up ↕ down)")+" mirror line goes — Esc to cancel.";}
+  draw();
+}
+function stripMirrorAt(p){
+  const M=pendingMirror;pendingMirror=null;const b=$("modeBanner");if(b)b.style.display="none";
+  const src=strips.filter(s=>M.ids.includes(s.id));if(!src.length){draw();return;}
+  const map=M.axis==="x"?(q=>({x:2*p.x-q.x,y:q.y})):(q=>({x:q.x,y:2*p.y-q.y}));
+  const made=src.map(st=>stripClone(st,map,true));
+  strips.push(...made);selClear();for(const s of made)selSet.S.add(s.id);selectedStrip=made.length===1?made[0].id:null;selSync();
+  renderStrips();refresh();
+}
+window.addEventListener("keydown",e=>{if(e.key==="Escape"&&pendingMirror){pendingMirror=null;const b=$("modeBanner");if(b)b.style.display="none";draw();e.stopImmediatePropagation();}},true);
 // Undo capture for everything done ON THE PLAN. Registered in the CAPTURE phase so
 // it runs before the handler below and sees the state as it was; the matching
 // commit on pointerup records a step only if something actually changed. One hook
@@ -7637,6 +7685,7 @@ cv.addEventListener("pointerdown",e=>{
     cv.style.cursor="grabbing";
     return;
   }
+  if(pendingMirror&&e.button===0){e.preventDefault();stripMirrorAt(p);return;}   // second step of Mirror copy (undo via ptrUndo)
   if(e.button!==0)return;
   if(mode==="movegrid"){
     const q=toRoomRaw(e);
@@ -8226,9 +8275,19 @@ cv.addEventListener("contextmenu",e=>{
       {t:"Select all "+type.length+" "+(f.code||"of this type"),off:type.length<2,fn:()=>ctxSelectLights(type)},
       "-",
       {t:"Rotate 45°",k:"R",fn:()=>withUndo(()=>{lt.rot=((lt.rot||0)+45)%360;refresh();})},
-      {t:"Copy",k:"Ctrl+C",fn:()=>{fitClip={fixtureId:lt.fixtureId,rot:lt.rot||0,x:lt.x,y:lt.y,mh:lt.mh};}},
+      {t:"Copy",k:"Ctrl+C",fn:()=>{fitClip={fixtureId:lt.fixtureId,rot:lt.rot||0,x:lt.x,y:lt.y,mh:lt.mh};stripClip=null;}},
       {t:"Duplicate",fn:()=>ctxAddLight(lt,{x:lt.x+0.6,y:lt.y+0.6})},
       {t:"Delete",k:"Del",danger:true,fn:()=>withUndo(()=>{lights=lights.filter(l=>l.id!==lt.id);if(selected===lt.id)selected=null;selSet.L.delete(lt.id);refresh();})},
+      "-");
+  }else if(stripHit(p,8/effScale())){
+    const st=stripHit(p,8/effScale()).st, sf=fixtures.find(x=>x.id===st.fixtureId);
+    const grp=(selSet.S.has(st.id)&&selSet.S.size>1)?stripSel():[st];
+    items.push({h:(sf?(sf.code||sf.name):"LED strip")+" · "+(grp.length>1?grp.length+" runs":stripLen(st).toFixed(2)+" m")},
+      {t:"Copy",k:"Ctrl+C",fn:()=>stripCopy(grp)},
+      {t:"Duplicate",fn:()=>{stripCopy(grp);stripPaste(null);}},
+      {t:"Mirror copy ↔ (pick vertical line)",fn:()=>stripMirrorStart(grp,"x")},
+      {t:"Mirror copy ↕ (pick horizontal line)",fn:()=>stripMirrorStart(grp,"y")},
+      {t:"Delete",k:"Del",danger:true,fn:()=>withUndo(()=>{const ids=new Set(grp.map(z=>z.id));strips=strips.filter(z=>!ids.has(z.id));if(ids.has(selectedStrip))selectedStrip=null;for(const i of ids)selSet.S.delete(i);renderStrips();refresh();})},
       "-");
   }else{
     const o=obstructions.slice().reverse().find(o=>p.x>=o.x0&&p.x<=o.x1&&p.y>=o.y0&&p.y<=o.y1);
@@ -8246,6 +8305,7 @@ cv.addEventListener("contextmenu",e=>{
     }
   }
   if(fitClip)items.push({t:"Paste fitting here",k:"Ctrl+V",fn:()=>ctxAddLight(fitClip,p)});
+  else if(stripClip)items.push({t:"Paste LED strip here",k:"Ctrl+V",fn:()=>stripPaste(p)});
   if(lastCmd&&MODE_NAME[lastCmd])items.push({t:"Repeat "+MODE_NAME[lastCmd],k:"Enter",fn:()=>setMode(lastCmd)});
   if(mode!=="place"){const af=fixtures.find(x=>x.id===activeFixture);
     items.push({t:"Place "+(af?(af.code||af.name):"fittings"),fn:()=>setMode("place")});}
@@ -8325,11 +8385,12 @@ window.addEventListener("keydown",e=>{
   if((e.ctrlKey||e.metaKey)&&(e.key==="c"||e.key==="C")&&document.activeElement.tagName!=="INPUT"){
     if(selected!=null){
       const lt=lights.find(l=>l.id===selected);
-      if(lt){fitClip={fixtureId:lt.fixtureId,rot:lt.rot||0,x:lt.x,y:lt.y,mh:lt.mh};e.preventDefault();}
-    }
+      if(lt){fitClip={fixtureId:lt.fixtureId,rot:lt.rot||0,x:lt.x,y:lt.y,mh:lt.mh};stripClip=null;e.preventDefault();}
+    }else if(stripCopy(stripSel()))e.preventDefault();   // LED strip run(s)
     return;
   }
   if((e.ctrlKey||e.metaKey)&&(e.key==="v"||e.key==="V")&&document.activeElement.tagName!=="INPUT"){
+    if(stripClip&&!fitClip){e.preventDefault();stripPaste(hover||null);return;}
     if(fitClip){
       const pos=hover||{x:fitClip.x+0.6,y:fitClip.y+0.6};
       const l={id:nextLightId++,fixtureId:fitClip.fixtureId,

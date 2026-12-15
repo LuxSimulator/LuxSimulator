@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="6801a22 2026-12-15T12:10:36+10:00">
+<meta name="lux-build" content="113e29e 2026-12-15T12:16:42+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -1771,9 +1771,9 @@ function mhOf(lt,f){
 // schedule text for a type: its height, or the range when units differ
 // Mounting heights of a type, grouped to 0.1 m: [{txt, qty}] (qty = count, or
 // metres for a strip). At a ramp the height is the one SET, above the ramp
-// surface, marked ⟋.
+// surface (no longer marked with ⟋ - Gus found it noise, 15/12/2026).
 function mhGroups(f){
-  const m=new Map(),add=(h,onR,q)=>{const k=(Math.round(h*10)/10).toFixed(1)+(onR?" ⟋":"");m.set(k,(m.get(k)||0)+q);};
+  const m=new Map(),add=(h,onR,q)=>{const k=(Math.round(h*10)/10).toFixed(1)+"";m.set(k,(m.get(k)||0)+q);};
   if(isStrip(f)){for(const st of strips)if(st.fixtureId===f.id)add(+st.mh||0,ramps.length&&st.pts.some(q=>rampSurfAt(q.x,q.y)!=null),stripLen(st));}
   else for(const l of lights){if(l.fixtureId!==f.id)continue;let h=mhOf(l,f),onR=false;
     if(ramps.length&&rampAbs(l,f)){const zs=rampSurfAt(l.x,l.y);if(zs!=null){h-=zs;onR=true;}}add(h,onR,1);}
@@ -1787,7 +1787,7 @@ function mhRangeTxt(f){
   const hs=lights.filter(l=>l.fixtureId===f.id).map(l=>{const h=mhOf(l,f);
     if(ramps.length&&rampAbs(l,f)){const zs=rampSurfAt(l.x,l.y);if(zs!=null){onR=true;return +(h-zs).toFixed(2);}}return +h.toFixed(2);});
   if(!hs.length)return f.mountH||"";
-  const a=Math.min(...hs),b=Math.max(...hs),mk=onR?" ⟋":"";
+  const a=Math.min(...hs),b=Math.max(...hs),mk="";   // the ⟋ mark dropped from the schedule (Gus 15/12/2026)
   if(a===b&&a===(+f.mountH||2.7))return (f.mountH||"")+mk;
   return (a===b?String(+a.toFixed(2)):(+a.toFixed(2))+"–"+(+b.toFixed(2)))+mk;
 }
@@ -10344,7 +10344,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   const labels=[];     // room name chips, placed last
   const faces=[];      // every wall quad and floor cell, depth-sorted below
   const wallEdges=[];  // wall top rails and corners, drawn over the surfaces
-  const P0=P, levelDrops=[];   // levelDrops: dashed lines from a raised room's corners to the ground
+  const P0=P, levelDrops=[], groundFloors=[];   // levelDrops: dashed lines from a raised room's corners to the ground
   for(const r of regs){
     // A18: a room on an upper floor is drawn at its level (an upper lobby
     // at the top of a travelator), so everything in this block is lifted.
@@ -10431,7 +10431,8 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     // the boundary are clipped to it — so edges come out straight and meet the
     // walls cleanly, whatever shape the room is.
     const scr=pts.map(p=>P(p.x,p.y,0));
-    for(let j=0;j<SY;j++)for(let i=0;i<SX;i++){
+    if(!LV&&!window.__floorTiles3D)groundFloors.push(pts);   // HI-RES raster below (15/12/2026)
+    else for(let j=0;j<SY;j++)for(let i=0;i<SX;i++){
       const cx=bx0+(i+0.5)*dx,cy=by0+(j+0.5)*dy;
       const c0={x:bx0+i*dx,y:by0+j*dy},c1={x:bx0+(i+1)*dx,y:by0+j*dy},
             c2={x:bx0+(i+1)*dx,y:by0+(j+1)*dy},c3={x:bx0+i*dx,y:by0+(j+1)*dy};
@@ -10556,6 +10557,48 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     const f=fixtures.find(x=>x.id===lt.fixtureId);if(!f)continue;
     markers.push({lt,f,z:Math.max(0.05,mhOf(lt,f)-room.workPlane),isB:isBatten(f),isPole:false,isWall:false,isPW:false,isEx:f.shape==="exit"});
   }
+  // ---- HIGH-RESOLUTION FLOOR (Gus 15/12/2026) -------------------------------
+  // The floor used to be ~7000 flat tiles per room (0.5 m squares on a 2000 m2
+  // dock) coloured from the calculation grid. It is now one raster at up to
+  // ~450k samples over the ground-level rooms, each sample with the DIRECT light
+  // computed exactly at that point (dirAt: same photometry, aim, walls and
+  // shadows as the grid) and only the smooth inter-reflected part interpolated -
+  // the same rule as the assessed points. Beam edges and shadows come out sharp.
+  // Mono: luminance per sample, exactly as the tiles did (surfE at the point).
+  // window.__floorTiles3D=true restores the old tiles for comparison.
+  let floorR=null;
+  if(groundFloors.length){
+    let fx0=Infinity,fy0=Infinity,fx1=-Infinity,fy1=-Infinity;
+    for(const pts of groundFloors)for(const q of pts){fx0=Math.min(fx0,q.x);fy0=Math.min(fy0,q.y);fx1=Math.max(fx1,q.x);fy1=Math.max(fy1,q.y);}
+    const fw=Math.max(0.1,fx1-fx0),fh=Math.max(0.1,fy1-fy0);
+    const h=Math.max(0.03,Math.sqrt(fw*fh/450000));
+    const RX=Math.ceil(fw/h)+2,RY=Math.ceil(fh/h)+2,ox0=fx0-h,oy0=fy0-h;
+    // which samples to compute: the rooms, dilated a couple of samples so the
+    // smoothing at the clipped edge never blends towards blank
+    const mc=document.createElement("canvas");mc.width=RX;mc.height=RY;const mg=mc.getContext("2d");
+    mg.fillStyle="#000";mg.strokeStyle="#000";mg.lineWidth=4;mg.lineJoin="round";
+    for(const pts of groundFloors){mg.beginPath();pts.forEach((q,i)=>{const X=(q.x-ox0)/h,Y=(q.y-oy0)/h;i?mg.lineTo(X,Y):mg.moveTo(X,Y);});mg.closePath();mg.fill();mg.stroke();}
+    const mask=mg.getImageData(0,0,RX,RY).data;
+    const DA=result.dirAt, DC=DA?(result._dc||(result._dc=new Float32Array(grid.length).fill(NaN))):null;
+    const cc=k=>{let v=DC[k];if(v!==v){v=DA(((k%nx)+0.5)*L/nx,(Math.floor(k/nx)+0.5)*W/ny,k);DC[k]=v;}return v;};
+    const Efine=(wx,wy)=>{
+      const fx=wx/L*nx-0.5,fy=wy/W*ny-0.5,i0=Math.floor(fx),j0=Math.floor(fy),tx=fx-i0,ty=fy-j0;
+      let s2=0,w=0,sd=0,bw=-1,bk=-1;
+      for(let dj=0;dj<2;dj++)for(let di=0;di<2;di++){
+        const i=Math.min(nx-1,Math.max(0,i0+di)),j=Math.min(ny-1,Math.max(0,j0+dj)),k2=j*nx+i;
+        if(obMask[k2])continue;
+        const ww=(di?tx:1-tx)*(dj?ty:1-ty)+1e-9;s2+=grid[k2]*ww;w+=ww;
+        if(DA){sd+=ww*cc(k2);if(ww>bw){bw=ww;bk=k2;}}
+      }
+      if(!(w>0))return luxAtW(wx,wy);
+      return DA?Math.max(0,s2/w+DA(wx,wy,bk)-sd/w):s2/w;
+    };
+    const vals=new Float32Array(RX*RY).fill(NaN);
+    for(let j=0;j<RY;j++)for(let i=0;i<RX;i++){const m=j*RX+i;if(!mask[m*4+3])continue;
+      const wx=ox0+(i+0.5)*h,wy=oy0+(j+0.5)*h;
+      vals[m]=plot3Dmono?lumFloor(wx,wy):Efine(wx,wy);}
+    floorR={RX,RY,h,ox0,oy0,vals,mask};
+  }
   // Far surfaces first. At equal depth a wall goes down before the floor cell that
   // meets it, so the join reads cleanly instead of the floor nibbling the skirting.
   if(plot3Dmono){
@@ -10563,6 +10606,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     // bright patch under a fitting cannot crush the rest of the render to black.
     const all=[];
     for(const f of faces)if(f.lum)for(const v of f.lum)if(isFinite(v))all.push(v);
+    if(floorR){const st=Math.max(1,Math.round(floorR.vals.length/60000));for(let m=0;m<floorR.vals.length;m+=st){const v=floorR.vals[m];if(v===v&&floorR.mask[m*4+3]>200)all.push(v);}}
     all.sort((a,b)=>a-b);
     // Lmid sets the exposure (mean -> mid grey); Lmax only labels the key.
     Lmid=all.length?Math.max(1e-3,all.reduce((p,q)=>p+q,0)/all.length):1;
@@ -10577,6 +10621,24 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   // level can never hide anything, and depth-sorting it with the blocks let
   // floor tiles beside a board paint over the board's base.
   faces.sort((a,b)=>((b.floor?1:0)-(a.floor?1:0))||(a.d-b.d)*SG||(b.wall-a.wall));
+  if(floorR){
+    const {RX,RY,h,ox0,oy0,vals}=floorR;
+    const oc=document.createElement("canvas");oc.width=RX;oc.height=RY;const og=oc.getContext("2d"),im=og.createImageData(RX,RY),D=im.data;
+    for(let m=0;m<vals.length;m++){const v=vals[m];if(v!==v)continue;
+      let c;if(plot3Dmono){const t=Math.max(0,v)/(Math.max(0,v)+Lmid);const gv=MONO_LO+(MONO_HI-MONO_LO)*t;c=[gv,gv,gv];}
+      else c=ramp3D(Math.max(0,Math.min(1,v/vmax)));
+      D[m*4]=c[0];D[m*4+1]=c[1];D[m*4+2]=c[2];D[m*4+3]=255;}
+    og.putImageData(im,0,0);
+    g.save();
+    g.beginPath();
+    for(const pts of groundFloors){pts.forEach((q,i)=>{const s2=P0(q.x,q.y,0);i?g.lineTo(s2.x,s2.y):g.moveTo(s2.x,s2.y);});g.closePath();}
+    g.clip();
+    const O=P0(ox0,oy0,0),EX=P0(ox0+1,oy0,0),EY=P0(ox0,oy0+1,0);
+    g.transform((EX.x-O.x)*h,(EX.y-O.y)*h,(EY.x-O.x)*h,(EY.y-O.y)*h,O.x,O.y);
+    g.imageSmoothingEnabled=true;try{g.imageSmoothingQuality="high";}catch(e){}
+    g.drawImage(oc,0,0);
+    g.restore();
+  }
   for(const f of faces){
     const q=f.q;
     if(f.clip){                                             // boundary cell: trim to the room

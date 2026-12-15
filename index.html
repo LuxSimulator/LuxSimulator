@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="113e29e 2026-12-15T12:16:42+10:00">
+<meta name="lux-build" content="548f11e 2026-12-15T12:24:04+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -5635,15 +5635,18 @@ function draw(){
   }
 
   // heatmap (semi-transparent over the underlay)
-  const off=document.createElement("canvas");off.width=nx;off.height=ny;
-  const octx=off.getContext("2d"),img=octx.createImageData(nx,ny);
+  // High-resolution field when it is ready (see buildHiField); the grid until then.
+  const HF=hiField();if(!HF&&!fastPreview&&!printPlan)scheduleHiField();
+  const SRC=HF?HF.vals:grid, SX=HF?HF.RX:nx, SY=HF?HF.RY:ny;
+  const off=document.createElement("canvas");off.width=SX;off.height=SY;
+  const octx=off.getContext("2d"),img=octx.createImageData(SX,SY);
   const HG=0.72;   // display gamma for perceptual brightness falloff
-  for(let i=0;i<grid.length;i++){
-    const[r,g,b]=ramp(Math.pow(Math.min(1,grid[i]/denom),HG));
+  for(let i=0;i<SRC.length;i++){
+    const[r,g,b]=ramp(Math.pow(Math.min(1,SRC[i]/denom),HG));
     img.data[i*4]=r;img.data[i*4+1]=g;img.data[i*4+2]=b;img.data[i*4+3]=255;
   }
   octx.putImageData(img,0,0);
-  ctx.imageSmoothingEnabled=true;
+  ctx.imageSmoothingEnabled=true;try{ctx.imageSmoothingQuality="high";}catch(e){}
   ctx.globalAlpha=underlay?(+$("hOpacity").value)/100:1;
   ctx.drawImage(off,px(0),py(0),roomW,roomH);
   ctx.globalAlpha=1;
@@ -6882,6 +6885,72 @@ var _deferFine=false,_forceFine=false,_fineT=0; // var: compute() may run before
 function computeQuick(){_deferFine=!_forceFine;try{compute();}finally{_deferFine=false;}}
 function scheduleFine(){clearTimeout(_fineT);_fineT=setTimeout(()=>{_fineT=0;if(fastPreview)return scheduleFine();_forceFine=true;try{refresh();}finally{_forceFine=false;}},450);}
 function ensureFine(){if(_fineT){clearTimeout(_fineT);_fineT=0;compute();updateStats();}}
+// ---- HIGH-RESOLUTION LIGHT FIELD (Gus 15/12/2026) --------------------------
+// One fine raster of work-plane illuminance over the whole plot, shared by the
+// 2D plan heat map (screen and report) and the colour 3D page. Each sample =
+// the calculation grid's smooth part (bilinear) + the DIRECT light computed
+// exactly at the sample (dirAt), the same rule as the assessed points - so the
+// pool under each fitting, beam edges and shadows are drawn at the sample
+// spacing, not the grid's. Display only: no reported figure comes from it.
+// Screen: ~400k samples, built in the background in 25 ms slices after the
+// fine grid has settled (abandoned as soon as anything changes). Report:
+// ~1.5M samples, built before the pages are drawn (cached on the result).
+const HF_SCREEN=300000, HF_REPORT=1500000;
+var _hfT=0,_hfJob=null;
+function hfSample(R,L,W,obMask){
+  const {grid,nx,ny}=R, DA=R.dirAt, DC=DA?(R._dc||(R._dc=new Float32Array(grid.length).fill(NaN))):null;
+  const cc=k=>{let v=DC[k];if(v!==v){v=DA(((k%nx)+0.5)*L/nx,(Math.floor(k/nx)+0.5)*W/ny,k);DC[k]=v;}return v;};
+  return (wx,wy)=>{
+    const fx=wx/L*nx-0.5,fy=wy/W*ny-0.5,i0=Math.floor(fx),j0=Math.floor(fy),tx=fx-i0,ty=fy-j0;
+    let s2=0,w=0,sd=0,bw=-1,bk=-1;
+    for(let dj=0;dj<2;dj++)for(let di=0;di<2;di++){
+      const i=Math.min(nx-1,Math.max(0,i0+di)),j=Math.min(ny-1,Math.max(0,j0+dj)),k=j*nx+i;
+      if(obMask&&obMask[k])continue;
+      const ww=(di?tx:1-tx)*(dj?ty:1-ty)+1e-9;s2+=grid[k]*ww;w+=ww;
+      if(DA){sd+=ww*cc(k);if(ww>bw){bw=ww;bk=k;}}
+    }
+    if(!(w>0)){const i=Math.min(nx-1,Math.max(0,Math.floor(wx/L*nx))),j=Math.min(ny-1,Math.max(0,Math.floor(wy/W*ny)));return grid[j*nx+i];}
+    return DA?Math.max(0,s2/w+DA(wx,wy,bk)-sd/w):s2/w;
+  };
+}
+function hiField(minN){const F=result._hf;return F&&F.done&&(!minN||F.N>=minN*0.9)?F:null;}
+function buildHiField(N,sync){
+  const R=result;if(!R||!R.grid||!R.grid.length)return null;
+  if(R._hf&&R._hf.done&&R._hf.N>=N*0.9)return R._hf;
+  const room=roomVals(),L=room.length,W=room.width;
+  const h=Math.max(0.025,Math.sqrt(L*W/N)),RX=Math.max(2,Math.round(L/h)),RY=Math.max(2,Math.round(W/h));
+  const {nx,ny}=R;let obMask=null;
+  if(obstructions.length){obMask=new Uint8Array(nx*ny);for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)
+    if(insideObst((i+0.5)*L/nx,(j+0.5)*W/ny,room.workPlane))obMask[j*nx+i]=1;}
+  const E=hfSample(R,L,W,obMask),vals=new Float32Array(RX*RY),F={RX,RY,L,W,N,vals,done:false};
+  // ADAPTIVE: pass 1 computes every second sample (even i, even j) exactly;
+  // pass 2 fills a sample between its exact neighbours only where they agree to
+  // 3% (+0.2 lx) - i.e. where the light is smooth over 2 samples - and computes
+  // it exactly everywhere else (pool edges, cut-offs, shadows). ~3x faster.
+  const ex=(i,j)=>{vals[j*RX+i]=E((i+0.5)*L/RX,(j+0.5)*W/RY);};
+  const at=(i,j)=>vals[j*RX+i];
+  const fill=(i,j,ns)=>{let lo=Infinity,hi=-Infinity,sm=0;for(const v of ns){if(v<lo)lo=v;if(v>hi)hi=v;sm+=v;}
+    if(hi-lo<=0.03*hi+0.2)vals[j*RX+i]=sm/ns.length;else ex(i,j);};
+  const row1=j=>{if(j%2)return;for(let i=0;i<RX;i+=2)ex(i,j);};
+  const row2=j=>{const ev=j%2===0,jn=j+1<RY&&(j+1)%2===0;
+    for(let i=ev?1:0;i<RX;i+=ev?2:1){
+      const ie=i%2===0;
+      if(ev){if(i+1<RX)fill(i,j,[at(i-1,j),at(i+1,j)]);else ex(i,j);}
+      else if(!jn)ex(i,j);
+      else if(ie)fill(i,j,[at(i,j-1),at(i,j+1)]);
+      else if(i+1<RX)fill(i,j,[at(i-1,j-1),at(i+1,j-1),at(i-1,j+1),at(i+1,j+1)]);
+      else ex(i,j);}};
+  const rows=[];for(let j=0;j<RY;j++)rows.push([row1,j]);for(let j=0;j<RY;j++)rows.push([row2,j]);
+  if(sync){for(const [f,j] of rows)f(j);F.done=true;R._hf=F;return F;}
+  if(_hfJob&&_hfJob.R===R)return null;   // already building for this result
+  let q=0;const job={R};_hfJob=job;
+  const step=()=>{if(_hfJob!==job||R!==result)return;   // something changed: abandon
+    const t0=performance.now();while(q<rows.length&&performance.now()-t0<25){const [f,j]=rows[q++];f(j);}
+    if(q<rows.length){setTimeout(step,0);return;}
+    F.done=true;R._hf=F;_hfJob=null;if(!fastPreview)draw();};
+  step();return null;
+}
+function scheduleHiField(){if(_hfT||(_hfJob&&_hfJob.R===result))return;_hfT=setTimeout(()=>{_hfT=0;if(fastPreview||_fineT)return scheduleHiField();buildHiField(HF_SCREEN,false);},300);}
 function refresh(){if(typeof sbSyncAll==="function")sbSyncAll();computeQuick();sizeCanvas();draw();updateStats();renderScalePill();if(typeof renderVplanes==="function")renderVplanes();if(typeof renderRamps==="function")renderRamps();if(obstructions.some(o=>o.kind==="switchboard"))renderFurniture();}
 
 // ---------------- undo / redo ----------------
@@ -10571,7 +10640,10 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     let fx0=Infinity,fy0=Infinity,fx1=-Infinity,fy1=-Infinity;
     for(const pts of groundFloors)for(const q of pts){fx0=Math.min(fx0,q.x);fy0=Math.min(fy0,q.y);fx1=Math.max(fx1,q.x);fy1=Math.max(fy1,q.y);}
     const fw=Math.max(0.1,fx1-fx0),fh=Math.max(0.1,fy1-fy0);
-    const h=Math.max(0.03,Math.sqrt(fw*fh/450000));
+    const HFd=!plot3Dmono&&hiField();   // colour page: the shared high-res field (the report builds it at ~2.4M)
+    if(HFd)floorR={RX:HFd.RX,RY:HFd.RY,hx:L/HFd.RX,hy:W/HFd.RY,ox0:0,oy0:0,vals:HFd.vals,mask:null};
+    else{
+    const h=Math.max(0.025,Math.sqrt(fw*fh/600000));
     const RX=Math.ceil(fw/h)+2,RY=Math.ceil(fh/h)+2,ox0=fx0-h,oy0=fy0-h;
     // which samples to compute: the rooms, dilated a couple of samples so the
     // smoothing at the clipped edge never blends towards blank
@@ -10579,25 +10651,13 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     mg.fillStyle="#000";mg.strokeStyle="#000";mg.lineWidth=4;mg.lineJoin="round";
     for(const pts of groundFloors){mg.beginPath();pts.forEach((q,i)=>{const X=(q.x-ox0)/h,Y=(q.y-oy0)/h;i?mg.lineTo(X,Y):mg.moveTo(X,Y);});mg.closePath();mg.fill();mg.stroke();}
     const mask=mg.getImageData(0,0,RX,RY).data;
-    const DA=result.dirAt, DC=DA?(result._dc||(result._dc=new Float32Array(grid.length).fill(NaN))):null;
-    const cc=k=>{let v=DC[k];if(v!==v){v=DA(((k%nx)+0.5)*L/nx,(Math.floor(k/nx)+0.5)*W/ny,k);DC[k]=v;}return v;};
-    const Efine=(wx,wy)=>{
-      const fx=wx/L*nx-0.5,fy=wy/W*ny-0.5,i0=Math.floor(fx),j0=Math.floor(fy),tx=fx-i0,ty=fy-j0;
-      let s2=0,w=0,sd=0,bw=-1,bk=-1;
-      for(let dj=0;dj<2;dj++)for(let di=0;di<2;di++){
-        const i=Math.min(nx-1,Math.max(0,i0+di)),j=Math.min(ny-1,Math.max(0,j0+dj)),k2=j*nx+i;
-        if(obMask[k2])continue;
-        const ww=(di?tx:1-tx)*(dj?ty:1-ty)+1e-9;s2+=grid[k2]*ww;w+=ww;
-        if(DA){sd+=ww*cc(k2);if(ww>bw){bw=ww;bk=k2;}}
-      }
-      if(!(w>0))return luxAtW(wx,wy);
-      return DA?Math.max(0,s2/w+DA(wx,wy,bk)-sd/w):s2/w;
-    };
+    const Efine=plot3Dmono?null:hfSample(result,L,W,obMask);
     const vals=new Float32Array(RX*RY).fill(NaN);
     for(let j=0;j<RY;j++)for(let i=0;i<RX;i++){const m=j*RX+i;if(!mask[m*4+3])continue;
       const wx=ox0+(i+0.5)*h,wy=oy0+(j+0.5)*h;
       vals[m]=plot3Dmono?lumFloor(wx,wy):Efine(wx,wy);}
-    floorR={RX,RY,h,ox0,oy0,vals,mask};
+    floorR={RX,RY,hx:h,hy:h,ox0,oy0,vals,mask};
+    }
   }
   // Far surfaces first. At equal depth a wall goes down before the floor cell that
   // meets it, so the join reads cleanly instead of the floor nibbling the skirting.
@@ -10606,7 +10666,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     // bright patch under a fitting cannot crush the rest of the render to black.
     const all=[];
     for(const f of faces)if(f.lum)for(const v of f.lum)if(isFinite(v))all.push(v);
-    if(floorR){const st=Math.max(1,Math.round(floorR.vals.length/60000));for(let m=0;m<floorR.vals.length;m+=st){const v=floorR.vals[m];if(v===v&&floorR.mask[m*4+3]>200)all.push(v);}}
+    if(floorR&&floorR.mask){const st=Math.max(1,Math.round(floorR.vals.length/60000));for(let m=0;m<floorR.vals.length;m+=st){const v=floorR.vals[m];if(v===v&&floorR.mask[m*4+3]>200)all.push(v);}}
     all.sort((a,b)=>a-b);
     // Lmid sets the exposure (mean -> mid grey); Lmax only labels the key.
     Lmid=all.length?Math.max(1e-3,all.reduce((p,q)=>p+q,0)/all.length):1;
@@ -10622,7 +10682,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
   // floor tiles beside a board paint over the board's base.
   faces.sort((a,b)=>((b.floor?1:0)-(a.floor?1:0))||(a.d-b.d)*SG||(b.wall-a.wall));
   if(floorR){
-    const {RX,RY,h,ox0,oy0,vals}=floorR;
+    const {RX,RY,hx,hy,ox0,oy0,vals}=floorR;
     const oc=document.createElement("canvas");oc.width=RX;oc.height=RY;const og=oc.getContext("2d"),im=og.createImageData(RX,RY),D=im.data;
     for(let m=0;m<vals.length;m++){const v=vals[m];if(v!==v)continue;
       let c;if(plot3Dmono){const t=Math.max(0,v)/(Math.max(0,v)+Lmid);const gv=MONO_LO+(MONO_HI-MONO_LO)*t;c=[gv,gv,gv];}
@@ -10634,7 +10694,7 @@ function drawScene3D(g,X,Y,BW,BH,scene){
     for(const pts of groundFloors){pts.forEach((q,i)=>{const s2=P0(q.x,q.y,0);i?g.lineTo(s2.x,s2.y):g.moveTo(s2.x,s2.y);});g.closePath();}
     g.clip();
     const O=P0(ox0,oy0,0),EX=P0(ox0+1,oy0,0),EY=P0(ox0,oy0+1,0);
-    g.transform((EX.x-O.x)*h,(EX.y-O.y)*h,(EY.x-O.x)*h,(EY.y-O.y)*h,O.x,O.y);
+    g.transform((EX.x-O.x)*hx,(EX.y-O.y)*hx,(EY.x-O.x)*hy,(EY.y-O.y)*hy,O.x,O.y);
     g.imageSmoothingEnabled=true;try{g.imageSmoothingQuality="high";}catch(e){}
     g.drawImage(oc,0,0);
     g.restore();
@@ -11123,6 +11183,7 @@ function rptFooter(g,pageNo,pages){
 
 function buildReportPages(){
   ensureFine();
+  try{buildHiField(HF_REPORT,true);}catch(e){console.warn("hi-res field",e);}
   const{W,H,MG,CW,F,font}=RPT;
   const room=roomVals(),t=targetVal();
   const brk=roomBreakdown();

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="6007cdc 2026-12-15T12:02:49+10:00">
+<meta name="lux-build" content="6801a22 2026-12-15T12:10:36+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -617,6 +617,56 @@
   .stdbox .stdrow span{flex:1}
   @media (prefers-reduced-motion:reduce){#navInk,#railNav button svg,.btn.ico svg{transition:none}}
   @media print{#rail{display:none}}
+  /* ── UI polish (Gus 15/12/2026): wider panel, readable cards, figures as tiles ── */
+  aside{width:350px}
+  .fixture{border-radius:10px;padding:10px 11px;transition:border-color .15s,background .15s}
+  .fixture:hover{border-color:color-mix(in srgb,var(--accent) 40%,var(--line2))}
+  .fx-head{margin-bottom:3px}
+  .fx-meta{margin-left:auto;font-size:11px;color:var(--dim);white-space:nowrap}
+  .fx-fullname{display:block;box-sizing:border-box;width:calc(100% + 6px);margin:0 0 4px -6px;padding:3px 6px;
+    field-sizing:content;min-height:0;resize:none;overflow:hidden;background:transparent;border:1px solid transparent;
+    border-radius:6px;color:var(--text);font:600 13px/1.35 'Segoe UI',system-ui,sans-serif}
+  .fx-fullname:hover{border-color:var(--line2)}
+  .fx-fullname:focus{outline:none;border-color:var(--accent);background:var(--bg)}
+  .fx-sum{font:11.5px 'Segoe UI',system-ui,sans-serif}
+  .fx-det{border:1px solid var(--line);border-radius:9px;padding:9px;margin:2px 0 10px;background:rgba(255,255,255,.025)}
+  :root[data-theme="light"] .fx-det{background:#fff}
+  .fx-prod{display:flex;gap:10px;align-items:flex-start;margin-bottom:8px}
+  .fx-prod img{width:64px;height:64px;object-fit:contain;background:#fff;border-radius:7px;flex:none;border:1px solid var(--line)}
+  .fx-prod .noimg{width:64px;height:64px;border:1px dashed var(--line2);border-radius:7px;display:flex;align-items:center;
+    justify-content:center;font-size:10px;color:var(--dim);flex:none}
+  .fx-prod .t{font-weight:600;font-size:12.5px;line-height:1.3}
+  .fx-prod .m{font-size:11px;color:var(--dim);margin-top:3px;line-height:1.3}
+  .fx-prod .m.y{color:var(--ok)} .fx-prod .m.n{color:#e0a92a}
+  .kvg{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:3px 10px;font-size:11.5px;align-items:baseline}
+  .kvg .k{color:var(--dim)} .kvg .v{font-variant-numeric:tabular-nums;font-weight:600}
+  .fx-sel{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+  .fx-sel .h{font:700 11px 'Segoe UI',system-ui,sans-serif;letter-spacing:.07em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+  .fx-sel .h span{color:var(--dim);font-weight:500;letter-spacing:0}
+  .fx-selg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px}
+  .fx-selg label{display:flex;flex-direction:column;gap:3px;font-size:10px;color:var(--dim)}
+  .fx-selg b{font-weight:500}
+  .fx-selg input{width:100%;box-sizing:border-box}
+  .fx-selnote{font-size:10.5px;color:var(--dim);margin-top:6px}
+  .rcard{border:1px solid var(--line2);border-left:3px solid var(--rc);border-radius:10px;padding:9px 10px;margin-bottom:9px;
+    background:var(--card);cursor:pointer;transition:border-color .15s,box-shadow .15s}
+  .rcard:hover{border-color:color-mix(in srgb,var(--rc) 55%,var(--line2));border-left-color:var(--rc)}
+  .rcard.sel{border-color:var(--rc);box-shadow:inset 0 0 0 1px var(--rc)}
+  .rstat{margin:2px 0 8px}
+  .rstat .verdict{font:600 12px/1.35 'Segoe UI',system-ui,sans-serif;padding:5px 8px;border-radius:7px;margin-bottom:7px}
+  .rstat .verdict.ok{background:rgba(94,232,138,.12);color:var(--ok)}
+  .rstat .verdict.bad{background:rgba(255,107,107,.13);color:var(--bad)}
+  .rstat .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+  .rstat .t{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:4px 6px;min-width:0}
+  .rstat .t .k{font-size:9.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
+  .rstat .t .v{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
+  .rstat .t .v small{font-size:9.5px;font-weight:400;color:var(--dim);white-space:nowrap}
+  .rstat .t.bad{border-color:rgba(255,107,107,.55)} .rstat .t.bad .v{color:var(--bad)}
+  .rstat .std{font-size:10.5px;color:var(--dim);margin-top:6px;line-height:1.35}
+  @keyframes rvFlash{0%{box-shadow:0 0 0 2px var(--accent),0 0 18px -2px var(--accent)}100%{box-shadow:0 0 0 2px transparent}}
+  .rv-flash{animation:rvFlash 1.3s ease-out}
+  .body>aside input[type=number],.body>aside input[type=text],.body>aside select{border-radius:6px}
+  .note{line-height:1.4}
 </style>
 </head>
 <body>
@@ -5392,7 +5442,10 @@ function selPointerUp(){
   if(selBox){
     const B=selBox;selBox=null;
     if(Math.hypot(B.b.x-B.a.x,B.b.y-B.a.y)*effScale()>3)selBoxPick(B.a,B.b,B.add);
-    else if(!B.add){selClear();selSync();}       // plain click on empty space: deselect
+    else if(!B.add){selClear();selSync();        // plain click on empty space: deselect...
+      // ...but a click INSIDE a room picks that room for its details (Rooms tab).
+      // Not added to the move set, so a later drag cannot shift the room.
+      const r=roomContaining(B.a);selectedRoom=r?r.id:null;if(r)renderRooms();}
     renderSelExtras();draw();
   }
   if(selMove){const mv=selMove.moved;selMove=null;
@@ -6767,10 +6820,10 @@ function updateStats(){
       const ch=document.createElement("button");ch.type="button";
       ch.className="rchip "+(x.vd.pass==null?"na":x.vd.pass?"ok":"bad")+(selectedRoom===x.r.id?" sel":"");
       const u=x.ut&&x.ut.u0!=null?`U₀ ${x.rl.u0.toFixed(2)}/${x.ut.u0.toFixed(2)}`:"";
-      ch.innerHTML=`<i style="background:${x.r.color||"#5ee88a"}"></i><b></b><span>${Math.round(x.rl.avg)}/${x.tg} lx${u?" · "+u:""}</span><em>${x.vd.pass==null?"—":x.vd.pass?"✓":"✗ "+x.vd.why}</em>`;
+      ch.innerHTML=`<i style="background:${x.r.color||"#5ee88a"}"></i><b></b><span>${Math.round(x.rl.avg)}/${x.tg} lx${u?" · "+u:""}</span><em>${x.vd.pass==null?"—":x.vd.pass?"✓":"✗ "+(x.vd.why==="U0"&&x.ut&&x.ut.u0==null?(x.rl.min<x.ut.emin?"Emin":"Emax"):x.vd.why)}</em>`;   // name what failed: 1680.5 checks Emin, not U0
       ch.querySelector("b").textContent=x.r.name||"Room";
       ch.title=(x.r.name||"Room")+" — "+(x.vd.pass?"complies":x.vd.pass==null?"not calculated":"FAILS on "+x.vd.why)+". Click to select it on the plan.";
-      ch.onclick=()=>{selectedRoom=selectedRoom===x.r.id?null:x.r.id;selected=null;renderRooms();draw();updateStats();};
+      ch.onclick=()=>{selectedRoom=selectedRoom===x.r.id?null:x.r.id;selected=null;renderRooms();draw();updateStats();revealSelection(true);};
       chips.appendChild(ch);
     }
     row1.appendChild(chips);
@@ -6919,6 +6972,45 @@ function updateUndoUi(){
 
 // ---------------- fixtures panel ----------------
 const fxOpen=new Set();      // fitting cards opened by the user (UI only, not saved)
+const fxShut=new Set();      // the ACTIVE card, closed by the user with ▴ (UI only)
+// Details at the top of an open fitting card (Gus 15/12/2026): the product
+// (photo, full name, maker, photometry source) and, when a placed fitting of
+// this type is selected on the plan, THAT fitting - position, rotation, height,
+// room and the lux on the plane straight below it - with its own fields.
+function fxDetails(f){
+  const box=document.createElement("div");box.className="fx-det";
+  const gl=glOf(f), rl=f.rl||(FITTING_LIB.find(x=>x.code===f.code)||{}).rl;
+  const img=(gl&&GL_IMG[gl])||(rl&&RL_IMG[rl]&&f.iesId?RL_IMG[rl]:null);
+  const ies=f.iesId&&typeof IES_LIB!=="undefined"&&IES_LIB[f.iesId]&&f.photoMode!=="param";
+  const src=ies?(f.photoMode==="scale"?"Measured optic ("+f.iesId+"), scaled to "+Math.round(+f.lumens||0)+" lm":"Measured IES as tested ("+f.iesId+(iesMaker(f.iesId)?", "+iesMaker(f.iesId):"")+")")
+    :"Parametric beam - no photometric file";
+  const esc=v=>String(v==null?"":v).replace(/[<&]/g,c=>c==="<"?"&lt;":"&amp;");
+  const kv=(k,v)=>'<div class="k">'+k+'</div><div class="v">'+v+'</div>';
+  box.innerHTML='<div class="fx-prod">'+(img?'<img src="'+img+'" alt="">':'<span class="noimg">no photo</span>')+
+    '<div><div class="t">'+esc(f.name)+'</div>'+(gl&&GL_INFO[gl]?'<div class="m">Greenlux '+esc(GL_INFO[gl].title||gl)+'</div>':'')+
+    '<div class="m '+(ies?"y":"n")+'">'+esc(src)+'</div></div></div>'+
+    '<div class="kvg">'+(isStrip(f)
+      ?kv("Power",n2(+f.watts||0)+" W/m")+kv("Output",Math.round(+f.lumens||0)+" lm/m")+kv("Beam",(+f.beam||0)+"°")+kv("CCT",(f.cct||"-")+" K")+kv("Drawn",n2(stripLenOfType(f.id))+" m")
+      :kv("Power",n2(+f.watts||0)+" W")+kv("Output",Math.round(+f.lumens||0)+" lm")+kv("Efficacy",(+f.watts>0?Math.round(f.lumens/f.watts):"-")+" lm/W")+kv("Beam",(+f.beam||0)+"°")+kv("CCT",(f.cct||"-")+" K")+kv("Mounting",n2(+f.mountH||2.7)+" m")+(+f.tilt?kv("Aim",(+f.tilt)+"° off nadir"):"")+kv("Placed",lights.filter(l=>l.fixtureId===f.id).length+" · "+n2(lights.filter(l=>l.fixtureId===f.id).length*(+f.watts||0))+" W"))+'</div>';
+  const lt=selected!=null&&lights.find(l=>l.id===selected&&l.fixtureId===f.id);
+  if(lt){
+    const r=roomContaining({x:lt.x,y:lt.y}), E=typeof luxAt==="function"?luxAt(lt.x,lt.y):null;
+    const sd=document.createElement("div");sd.className="fx-sel";
+    sd.innerHTML='<div class="h">This fitting <span>#'+lt.id+'</span></div>'+
+      '<div class="kvg">'+kv("Room",r?esc(r.name||"Room"):"outside rooms")+kv("Lux below",E!=null?Math.round(E)+" lx":"-")+'</div>';
+    const g=document.createElement("div");g.className="fx-selg";
+    const fld=(lab,val,step,set)=>{const l=document.createElement("label");l.innerHTML="<b>"+lab+"</b>";const i=document.createElement("input");i.type="number";i.step=step;i.value=val;
+      i.onclick=e=>e.stopPropagation();i.onchange=()=>{const v=parseFloat(i.value);if(!isFinite(v))return;withUndo(()=>set(v));refresh();renderFixtures();};l.appendChild(i);g.appendChild(l);};
+    fld("X m",+lt.x.toFixed(2),0.05,v=>{lt.x=+v.toFixed(3);});
+    fld("Y m",+lt.y.toFixed(2),0.05,v=>{lt.y=+v.toFixed(3);});
+    fld("Rotation °",Math.round(lt.rot||0),5,v=>{lt.rot=((v%360)+360)%360;});
+    fld("Height m",+n2(mhOf(lt,f)),0.1,v=>{if(Math.abs(v-(+f.mountH||2.7))<1e-6)delete lt.mh;else lt.mh=Math.max(0.05,v);});
+    sd.appendChild(g);
+    const nt=document.createElement("div");nt.className="fx-selnote";nt.textContent=lt.mh!=null?"Height set for this fitting only (type: "+n2(+f.mountH||2.7)+" m).":"Height follows the type. Change it here for this fitting only.";
+    sd.appendChild(nt);box.appendChild(sd);
+  }
+  return box;
+}
 function renderFixtures(){
   renderStrips();
   const PAL=FIXTURE_COLORS;
@@ -6947,8 +7039,12 @@ function renderFixtures(){
     if(f.shape==="emergency"){dot.style.background="#0a0e1a";dot.style.boxShadow="0 0 0 1.5px #ff5a5a";}
     if(f.shape==="pendant"){dot.style.width="14px";dot.style.height="14px";}
     if(f.shape==="exit"){dot.style.background="#ffffff";dot.style.width="16px";dot.style.height="9px";dot.style.borderRadius="2px";dot.style.boxShadow="0 0 0 1.2px #0a0e1a";}
-    const name=document.createElement("input");name.className="fx-name";name.value=f.name;
-    name.oninput=e=>{f.name=e.target.value;updateStats();};
+    // FULL NAME, wrapping, on its own line (Gus 15/12/2026: names were cut off
+    // at "W1 Wall L" / "B1E Batten + E" in the one-line header).
+    const name=document.createElement("textarea");name.className="fx-fullname";name.value=f.name;name.rows=1;name.spellcheck=false;
+    name.title="Fitting name - click to edit";
+    name.oninput=e=>{f.name=e.target.value.replace(/\n/g," ");updateStats();};
+    name.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();e.target.blur();}};
     name.onclick=e=>e.stopPropagation();
     // identifier (the code on the plan tag, schedule and report) — editable
     const code=document.createElement("input");code.className="fx-name";code.value=f.code||"";
@@ -6965,7 +7061,10 @@ function renderFixtures(){
       else if(rl&&RL_IMG[rl]&&f.iesId){const im=document.createElement("img");im.src=RL_IMG[rl];im.alt=rl;
         im.title="IES: Rapid LED "+rl+(f.photoMode==="scale"?" (stand-in optic, scaled to this fitting's lumens)":" (as tested)");
         im.style.cssText="width:26px;height:26px;object-fit:contain;background:#fff;border-radius:4px;flex:none";head.appendChild(im);}}
-    head.appendChild(code);head.appendChild(name);
+    head.appendChild(code);
+    {const sp=document.createElement("span");sp.className="fx-meta";
+      const n=isStrip(f)?strips.filter(z=>z.fixtureId===f.id).length:lights.filter(l=>l.fixtureId===f.id).length;
+      sp.textContent=n+(isStrip(f)?(n===1?" run":" runs"):" placed");head.appendChild(sp);}
     if(fixtures.length>1){
       const x=document.createElement("button");x.className="xbtn";x.textContent="✕";x.title="Remove fitting";
       x.onclick=e=>{e.stopPropagation();
@@ -7212,7 +7311,11 @@ function renderFixtures(){
       const body=document.createElement("div");body.className="fx-body";
       for(const c of kids)body.appendChild(c);
       const warn=body.querySelector('.note[style*="e0a92a"]')||[...body.querySelectorAll("div")].some(d=>d.style.color==="var(--bad)");
-      const open=fxOpen.has(f.id)||!!warn;
+      // The ACTIVE card (the one you clicked, or whose fitting you clicked on the
+      // plan) is always open - no expanding to see its details. Others stay
+      // compact unless opened. (Gus 15/12/2026)
+      const open=activeFixture===f.id?!fxShut.has(f.id):fxOpen.has(f.id);   // a warning no longer forces it open: it shows as a ⚠ badge
+      body.prepend(fxDetails(f));
       const has=f.iesId&&typeof IES_LIB!=="undefined"&&IES_LIB[f.iesId]&&f.photoMode!=="param";
       const n=isStrip(f)?strips.filter(z=>z.fixtureId===f.id).length:lights.filter(l=>l.fixtureId===f.id).length;
       const sum=document.createElement("div");sum.className="fx-sum";
@@ -7220,10 +7323,12 @@ function renderFixtures(){
         :[n2(+f.watts||0)+" W",Math.round(+f.lumens||0)+" lm",(+f.beam||0)+"°",n2(+f.mountH||2.7)+" m"]).join(" · ")
         +` <span class="${has?"y":"n"}">${has?"IES":"no IES"}</span><span class="cnt">${n} ${isStrip(f)?"run":"placed"}</span>`;
       const tg=document.createElement("button");tg.className="xbtn fx-tg";tg.textContent=open?"▴":"▾";tg.title=open?"Hide details":"Show fields and photometry";
-      tg.onclick=e=>{e.stopPropagation();if(fxOpen.has(f.id))fxOpen.delete(f.id);else fxOpen.add(f.id);renderFixtures();};
+      tg.onclick=e=>{e.stopPropagation();const S=activeFixture===f.id?fxShut:fxOpen;if(S.has(f.id))S.delete(f.id);else S.add(f.id);if(activeFixture===f.id&&!open)fxShut.delete(f.id);renderFixtures();};
       head.insertBefore(tg,head.querySelector(".xbtn"));
       body.hidden=!open;
-      card.insertBefore(sum,head.nextSibling);card.insertBefore(body,sum.nextSibling);
+      card.insertBefore(name,head.nextSibling);card.insertBefore(sum,name.nextSibling);card.insertBefore(body,sum.nextSibling);
+      sum.querySelector(".cnt").remove();
+      if(warn&&!open){const w=document.createElement("span");w.className="n";w.textContent="⚠ check";w.title="This fitting has a note to check - open the card";sum.appendChild(w);}
     }
     list.appendChild(card);
   });
@@ -7373,13 +7478,40 @@ function renderFurniture(){
   }
 }
 // ---------------- rooms sidebar ----------------
+// CLICK -> DETAILS (Gus 15/12/2026): whatever is picked on the plan opens its
+// tab, and its card scrolls into view, opened and briefly highlighted. A placed
+// fitting opens its type's card with "This fitting" details; a room, strip run,
+// furniture block, ramp or vertical plane opens its own card. Driven by the
+// selection itself (checked after every pointer-up), so it covers every tool.
+var _revSig=null;
+function selSigNow(){return [selected,selectedRoom,selectedObst,selectedStrip,
+  typeof selectedVp!=="undefined"?selectedVp:null,typeof selectedRamp!=="undefined"?selectedRamp:null,
+  [...selSet.L],[...selSet.R],[...selSet.O],[...selSet.S]].join("|");}
+function revealSelection(force){
+  const sig=selSigNow();if(!force&&sig===_revSig)return;_revSig=sig;
+  const one=k=>selSet[k].size===1&&selCount()===1?[...selSet[k]][0]:null;
+  const go=(tab,q)=>{if(railAside.dataset.tab!==tab)setTab(tab);
+    requestAnimationFrame(()=>{const el=document.querySelector(q);if(!el)return;
+      el.scrollIntoView({block:"nearest",behavior:"smooth"});el.classList.remove("rv-flash");void el.offsetWidth;el.classList.add("rv-flash");});};
+  const lid=selected!=null?selected:one("L");
+  if(lid!=null){const lt=lights.find(l=>l.id===lid);
+    if(lt){activeFixture=lt.fixtureId;fxShut.delete(lt.fixtureId);renderFixtures();go("fit",'#fixtureList .fixture[data-active="1"]');return;}}
+  const sid=selectedStrip!=null?selectedStrip:one("S");
+  if(sid!=null){if(selectedStrip!==sid){selectedStrip=sid;}renderStrips();go("strip","#stripList .card.sel");return;}
+  const oid=selectedObst!=null?selectedObst:one("O");
+  if(oid!=null){selectedObst=oid;renderFurniture();go("furn","#furnList .card.sel");return;}
+  if(typeof selectedRamp!=="undefined"&&selectedRamp!=null){go("rooms",".vp-card.sel");return;}
+  if(typeof selectedVp!=="undefined"&&selectedVp!=null){go("rooms",".vp-card.sel");return;}
+  const rid=selectedRoom!=null?selectedRoom:one("R");
+  if(rid!=null){selectedRoom=rid;renderRooms();go("rooms",'#roomList .rcard.sel');return;}
+}
 function renderRooms(){
   const list=$("roomList");if(!list)return;
   list.innerHTML="";
   $("roomsEmpty").style.display=rooms.length?"none":"block";
   rooms.forEach(r=>{
     const card=document.createElement("div");
-    card.style.cssText=`border:1px solid ${selectedRoom===r.id?r.color:"var(--line2)"};border-radius:6px;padding:7px 8px;margin-bottom:8px;background:var(--card)`;
+    card.className="rcard"+(selectedRoom===r.id?" sel":"");card.dataset.room=r.id;card.style.setProperty("--rc",r.color||"#5ee88a");
     card.onclick=()=>{if(selectedRoom!==r.id){selectedRoom=r.id;if(mode!=="rooms")setMode("rooms");renderRooms();draw();}};
     // row 1: colour dot + name + delete
     const row=document.createElement("div");
@@ -7530,11 +7662,33 @@ function renderRooms(){
     // row 3: live per-room stats
     const stat=document.createElement("div");
     stat.id="roomStat-"+r.id;
-    stat.style.cssText="font-size:10.5px;font-family:ui-monospace,monospace;color:var(--readout)";
-    card.appendChild(row);card.appendChild(row2);card.appendChild(row2b);card.appendChild(row2c);if(row2d.childNodes.length)card.appendChild(row2d);card.appendChild(stat);
+    stat.className="rstat";
+    card.appendChild(row);card.appendChild(stat);card.appendChild(row2);card.appendChild(row2b);card.appendChild(row2c);if(row2d.childNodes.length)card.appendChild(row2d);card.appendChild(stat);
     list.appendChild(card);
   });
   updateRoomStats();
+}
+// Room figures as a readable block (Gus 15/12/2026): verdict with the REASON in
+// words (not "FAILS (U0)" when it is Emin that fails), then the figures as tiles.
+function roomStatHtml(r,ls,W,rl,tg,vd){
+  const ut=u0Target(r), uc=u0Check(r,rl), A=polyArea(r.pts);
+  const why=[];
+  if(vd.okL===false)why.push("average "+n2(rl.avg)+" lx < "+tg+" lx");
+  if(uc.ok===false){if(ut&&ut.u0==null){if(rl.min<ut.emin)why.push("Emin "+n2(rl.min)+" lx < "+ut.emin+" lx");const mx=rl.avg>0?rl.max/rl.avg:0;if(mx>ut.umax)why.push("Emax/Eav "+mx.toFixed(1)+" > "+ut.umax);}
+    else if(ut)why.push("U0 "+rl.u0.toFixed(2)+" < "+ut.u0.toFixed(2));}
+  if(vd.okV===false)why.push("switchboard face below target");
+  const tile=(k,v,c)=>'<div class="t'+(c?" "+c:"")+'"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>';
+  const uTile=ut&&ut.u0==null
+    ?tile("Emax/Eav",(rl.avg>0?(rl.max/rl.avg).toFixed(1):"-")+' <small>≤ '+ut.umax+'</small>',rl.avg>0&&rl.max/rl.avg>ut.umax?"bad":"")
+    :tile("U₀",rl.u0.toFixed(2)+(ut?' <small>≥ '+ut.u0.toFixed(2)+'</small>':''),uc.ok===false?"bad":"");
+  return (vd.pass==null?"":'<div class="verdict '+(vd.pass?"ok":"bad")+'">'+(vd.pass?"✓ Complies":"✗ Fails — "+why.join(", "))+'</div>')+
+    '<div class="tiles">'+
+      tile("Average",Math.round(rl.avg)+' <small>/ '+tg+' lx</small>',vd.okL===false?"bad":"")+
+      tile("Emin",n2(rl.min)+' <small>lx'+(ut&&ut.u0==null?' ≥ '+ut.emin:'')+'</small>',ut&&ut.u0==null&&rl.min<ut.emin?"bad":"")+
+      tile("Emax",Math.round(rl.max)+' <small>lx</small>')+uTile+
+      tile("Area",A.toFixed(1)+' <small>m²</small>')+tile("Fittings",String(ls.length))+
+      tile("Load",Math.round(W)+' <small>W</small>')+tile("Density",(A>0?(W/A).toFixed(2):"-")+' <small>W/m²</small>')+
+    '</div><div class="std">'+uc.txt.replace(/^Uniformity: /,"")+'</div>';
 }
 function updateRoomStats(){
   for(const r of rooms){
@@ -7544,7 +7698,7 @@ function updateRoomStats(){
       const W=ls.reduce((sm,l)=>{const f=fixtures.find(x=>x.id===l.fixtureId);return sm+(f?+f.watts||0:0);},0)+stripSum(r).W;
       const rl=roomAvgLux(r), tg=roomTarget(r);
       const vd=roomVerdict(r,rl,tg), pass=vd.okL;
-      el.innerHTML=(vd.pass==null?"":`<b style="color:${vd.pass?"#5ee88a":"#ff6b6b"}">${vd.pass?"COMPLIES":"FAILS ("+vd.why+")"}</b> · `)+`${ls.length} ftg · ${n2(W)} W · ${polyArea(r.pts).toFixed(1)} m² · <span style="color:${pass?"#5ee88a":"#ff6b6b"}">avg ${Math.round(rl.avg)} lx</span> · min ${Math.round(rl.min)} · U₀ ${rl.u0.toFixed(2)} · tgt ${tg} ${pass?"✓":"✗"}`+
+      el.innerHTML=roomStatHtml(r,ls,W,rl,tg,vd)+
         (vd.vps||[]).map(x=>`<br><span style="color:${x.ok==null?"inherit":x.ok?"#5ee88a":"#ff6b6b"}">▥ ${x.v.name}: ${x.R?Math.round(x.R.avg)+" / "+Math.round(x.v.target)+" lx "+(x.ok?"✓":"✗")+" · min "+Math.round(x.R.min)+" · U₀ "+x.R.u0.toFixed(2):"—"}</span>`).join("");
       continue;
     }
@@ -7670,6 +7824,7 @@ function commitPointerUndo(){
   if(snapState()!==before)commitUndo(before);
 }
 cv.addEventListener("pointerup",commitPointerUndo);
+cv.addEventListener("pointerup",()=>setTimeout(()=>{try{revealSelection(false);}catch(e){}},0));   // click -> its tab + details
 cv.addEventListener("pointercancel",commitPointerUndo);
 cv.addEventListener("pointerleave",commitPointerUndo);
 
@@ -8270,7 +8425,7 @@ cv.addEventListener("contextmenu",e=>{
   }else if(lt&&f){
     const same=lights.filter(l=>setKeyOf(l)===setKeyOf(lt)).map(l=>l.id), type=lights.filter(l=>l.fixtureId===f.id).map(l=>l.id);
     items.push({h:(f.code||"")+" · "+n2(mhOf(lt,f))+" m"},
-      {t:"Properties",fn:()=>{selected=lt.id;activeFixture=f.id;renderFixtures();refresh();}},
+      {t:"Properties",fn:()=>{selected=lt.id;activeFixture=f.id;renderFixtures();refresh();revealSelection(true);}},
       {t:"Select "+same.length+" with the same settings",off:same.length<2,fn:()=>ctxSelectLights(same)},
       {t:"Select all "+type.length+" "+(f.code||"of this type"),off:type.length<2,fn:()=>ctxSelectLights(type)},
       "-",
@@ -8294,12 +8449,12 @@ cv.addEventListener("contextmenu",e=>{
     const r=!o&&roomContaining(p);
     if(o){
       items.push({h:"Furniture · "+n2(o.h)+" m high"},
-        {t:"Edit",fn:()=>{setMode("furn");selectedObst=o.id;renderFurniture();draw();}},
+        {t:"Edit",fn:()=>{setMode("furn");selectedObst=o.id;renderFurniture();draw();revealSelection(true);}},
         {t:"Delete",k:"Del",danger:true,fn:()=>withUndo(()=>{obstructions=obstructions.filter(z=>z.id!==o.id);if(selectedObst===o.id)selectedObst=null;renderFurniture();refresh();})},"-");
     }else if(r){
       const inR=lights.filter(l=>pip({x:l.x,y:l.y},r.pts)).map(l=>l.id);
       items.push({h:r.name||"Room"},
-        {t:"Edit room",fn:()=>{setMode("rooms");selectedRoom=r.id;renderRooms();draw();}},
+        {t:"Edit room",fn:()=>{setMode("rooms");selectedRoom=r.id;renderRooms();draw();revealSelection(true);}},
         {t:"Select its "+inR.length+" fitting"+(inR.length===1?"":"s"),off:!inR.length,fn:()=>ctxSelectLights(inR)},
         {t:"Delete room",danger:true,fn:()=>withUndo(()=>{rooms=rooms.filter(z=>z.id!==r.id);if(selectedRoom===r.id)selectedRoom=null;renderRooms();refresh();})},"-");
     }

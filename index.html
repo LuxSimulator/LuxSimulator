@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="lux-build" content="f8ce053 2026-12-15T14:34:53+10:00">
+<meta name="lux-build" content="d13e094 2026-12-15T15:05:47+10:00">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AED - Lux Simulator</title>
 <!-- Lux Simulator icon (a bulb in the AED red glow, its glass in the lux heat-map colours): the browser tab and a phone/tablet home-screen shortcut (embedded: one file, no network) -->
@@ -5437,6 +5437,18 @@ function selectAll(){
   for(const it of selShapes())selSet[it.k].add(it.id);
   selSync();
 }
+// Select mode, a room already selected (a click inside it): drag a corner to
+// reshape, drag an edge to add a corner there, drag its body to move the room -
+// the same editing as the Rooms tool without switching to it (Gus 15/12/2026).
+// A fitting / strip / furniture under the cursor keeps priority.
+function roomEditGrab(p){const r=rooms.find(x=>x.id===selectedRoom);if(!r)return false;
+  const es=effScale(),vt=Math.max(0.1,10/es),et=Math.max(0.08,8/es),it=selItemAt(p);
+  if(it&&it.k!=="R")return false;
+  for(let vi=0;vi<r.pts.length;vi++)if(Math.hypot(r.pts[vi].x-p.x,r.pts[vi].y-p.y)<vt){roomDrag={t:"v",id:r.id,vi,sel:true};return true;}
+  for(let i=0;i<r.pts.length;i++){const a=r.pts[i],b=r.pts[(i+1)%r.pts.length];
+    if(distToSeg(p,a,b)<et){const np=nearestOnSeg(p,a,b);r.pts.splice(i+1,0,{x:+np.x.toFixed(2),y:+np.y.toFixed(2)});roomDrag={t:"v",id:r.id,vi:i+1,sel:true,ins:true};draw();return true;}}
+  if(!it&&pip(p,r.pts)&&roomContaining(p)===r){roomDrag={t:"m",id:r.id,last:p,sel:true,start:p};return true;}
+  return false;}
 function selPointer(p,e){
   const it=selItemAt(p), add=e.shiftKey||e.ctrlKey||e.metaKey;
   if(it&&it.k==="L"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey){
@@ -6100,7 +6112,7 @@ function draw(){
       ctx.setLineDash([]);
     }
     ctx.globalAlpha=1;
-    if(selr&&mode==="rooms"){
+    if(selr&&(mode==="rooms"||mode==="select")){
       ctx.fillStyle=col;
       for(const pt of r.pts)ctx.fillRect(px(pt.x)-5,py(pt.y)-5,10,10);
     }
@@ -6954,7 +6966,12 @@ function updateStats(){
 // scripts) is always fine.
 var _deferFine=false,_forceFine=false,_fineT=0; // var: compute() may run before this line on load
 function computeQuick(){_deferFine=!_forceFine;try{compute();}finally{_deferFine=false;}}
-function scheduleFine(){clearTimeout(_fineT);_fineT=setTimeout(()=>{_fineT=0;if(fastPreview)return scheduleFine();_forceFine=true;try{refresh();}finally{_forceFine=false;}},450);}
+// The exact pass blocks for ~0.5 s on a large plan, so it only runs once the
+// mouse and keyboard have been still for 0.6 s (never mid-drag / mid-click).
+var _ptrDown=false;addEventListener("pointerdown",()=>{_ptrDown=true;_lastPtr=performance.now();},{capture:true,passive:true});
+addEventListener("pointerup",()=>{_ptrDown=false;_lastPtr=performance.now();},{capture:true,passive:true});
+function scheduleFine(){clearTimeout(_fineT);_fineT=setTimeout(function run(){if(fastPreview||_ptrDown||performance.now()-_lastPtr<600){_fineT=setTimeout(run,200);return;}
+  _fineT=0;_forceFine=true;try{refresh();}finally{_forceFine=false;}},600);}
 function ensureFine(){if(_fineT){clearTimeout(_fineT);_fineT=0;compute();updateStats();}}
 // ---- HIGH-RESOLUTION LIGHT FIELD (Gus 15/12/2026) --------------------------
 // One fine raster of work-plane illuminance over the whole plot, shared by the
@@ -8220,8 +8237,8 @@ cv.addEventListener("pointerdown",e=>{
   // Select (V): a travelator / ramp is picked and dragged here too (Gus 15/12/2026:
   // it could only be moved with the Ramp or Rooms tool). Fittings, strips and
   // furniture over it win; its body or a handle of the selected one otherwise.
-  if(mode==="select"&&ramps.length&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&(()=>{const it=selItemAt(p);if(!it)return true;
-      if(it.k!=="S")return false;const h=rampHit(p);return !!h&&rampRiders(h).some(st=>st.id===it.id);})()&&rampGrab(p)){selClear();selSync();selectedRoom=null;try{revealSelection(true);}catch(_){}return;}
+  if(mode==="select"&&ramps.length&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!selItemAt(p)&&rampGrab(p)){selClear();selSync();selectedRoom=null;try{revealSelection(true);}catch(_){}return;}
+  if(mode==="select"&&selectedRoom!=null&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&roomEditGrab(p)){if(selectedRamp!=null){selectedRamp=null;renderRamps();}return;}
   if(mode==="select"){if(selectedRamp!=null){selectedRamp=null;renderRamps();}selPointer(p,e);return;}
   if(mode==="cutwall"){
     cutPts.push(cutSnap(p,cutPts[cutPts.length-1],ORK(e)));draw();return;
@@ -8319,8 +8336,17 @@ cv.addEventListener("pointermove",e=>{
     underlay.offY=panStart.oy+(p.y-panStart.y);
     draw();return;
   }
+  if(mode==="select"&&roomDrag&&roomDrag.sel){const r=rooms.find(x=>x.id===roomDrag.id);
+    if(r){if(roomDrag.t==="v"){let q=p;if(SNK(e)){const n=r.pts.length,a=r.pts[(roomDrag.vi+n-1)%n],b=r.pts[(roomDrag.vi+1)%n];q=orthoSnap(Math.abs(p.x-a.x)+Math.abs(p.y-a.y)<Math.abs(p.x-b.x)+Math.abs(p.y-b.y)?a:b,p,true);}
+        r.pts[roomDrag.vi]={x:+q.x.toFixed(2),y:+q.y.toFixed(2)};}
+      else{if(!roomDrag.moved&&Math.hypot(p.x-roomDrag.start.x,p.y-roomDrag.start.y)*effScale()<3)return;roomDrag.moved=true;
+        const dx=p.x-roomDrag.last.x,dy=p.y-roomDrag.last.y;for(const pt of roomMovePts(r)){pt.x=+(pt.x+dx).toFixed(2);pt.y=+(pt.y+dy).toFixed(2);}roomDrag.last=p;}
+      roomDrag.moved=true;draw();}
+    return;}
   if(mode==="select"){
     if(selBox||selMove||selRot)selDragTo(p,e);
+    else if(selectedRoom!=null){const r=rooms.find(x=>x.id===selectedRoom),es=effScale();
+      cv.style.cursor=r&&r.pts.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<Math.max(0.1,10/es))?"grab":(()=>{const it=selItemAt(p);return it?(selHas(it)?"move":"pointer"):(r&&pip(p,r.pts)?"move":"default");})();}
     else{const it=selItemAt(p);cv.style.cursor=it?(selHas(it)?"move":"pointer"):"default";}
     // cursor position + lux now live in the status bar under the plan
     return;
@@ -8354,6 +8380,8 @@ cv.addEventListener("pointerup",()=>{
   if(selBox||selMove||selRot)selPointerUp();
   if(stripDrag){stripDrag=null;renderStrips();}
   if(rampDrag){rampDrag=null;renderRamps();renderStrips();}
+  if(roomDrag&&roomDrag.sel){const R=roomDrag;roomDrag=null;
+    if(R.moved){renderRooms();refresh();}else if(R.ins){const r=rooms.find(x=>x.id===R.id);if(r)r.pts.splice(R.vi,1);draw();}}   // a plain click on an edge adds no corner
   if(roomDrag&&roomDrag.t==="m"){roomDrag=null;compute();draw();updateStats();}
   if(gridDrag){gridDrag=null;compute();sizeCanvas();draw();updateStats();}
   if(panStart){panStart=null;}
